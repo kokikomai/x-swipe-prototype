@@ -50,6 +50,7 @@ const completions = {
 
 
 const key = 'xswipe_v2';
+const MAX_IMAGES = 20;
 // The Node server (server.js on port 3200) is the only host with /api/state.
 // On static hosts (GitHub Pages etc.) skip /api calls and use localStorage only.
 const useServer = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '3200';
@@ -75,6 +76,11 @@ let undoAction;
 let toastTimer;
 let scheduleTimer;
 let saveQueue = Promise.resolve();
+let serverQueue = Promise.resolve();
+let mediaDB;
+let savingPost = false;
+let ready = false;
+let undoImages = [];
 
 categoryFilter.innerHTML = ['', ...categories].map(category =>
   '<button type="button" data-category="' + category + '" aria-pressed="false">' + (category || 'すべて') + '</button>'
@@ -159,28 +165,127 @@ function migrateCategories(value) {
   return changed;
 }
 
-function migrateImages(value) {
+function statePosts(value) {
+  return [...value.candidates, ...value.posted.map(entry => entry?.post)].filter(Boolean);
+}
+
+function openMediaDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('xswipe_media_v1', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('images', { keyPath: 'id' });
+    request.onblocked = request.onerror = reject;
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+  });
+}
+
+function mediaTransaction(mode, run) {
+  return new Promise((resolve, reject) => {
+    const transaction = mediaDB.transaction('images', mode);
+    transaction.oncomplete = () => resolve(result?.result);
+    transaction.onabort = () => reject(transaction.error);
+    const result = run(transaction.objectStore('images'));
+  });
+}
+
+async function restoreImages(value, readServer) {
+  let stored = new Map();
+  try {
+    const entries = await mediaTransaction('readonly', store => store.getAll());
+    stored = new Map(entries.map(image => [image.id, image.dataUrl]));
+  } catch { /* Embedded images also work without IndexedDB. */ }
+
+  const posts = statePosts(value);
+  const missing = posts.some(post => Array.isArray(post.images) && post.images.some(image =>
+    validImage(image) && !imageURL.test(image.dataUrl) && !imageURL.test(stored.get(image.id))));
   let changed = false;
-  for (const post of [...value.candidates, ...value.posted.map(entry => entry?.post)]) {
-    if (!post) continue;
+  if (missing && readServer) {
+    const remote = await loadServerState();
+    if (remote) {
+      for (const post of statePosts(remote)) {
+        for (const image of post.images || []) {
+          if (validImage(image) && imageURL.test(image.dataUrl) && !imageURL.test(stored.get(image.id))) {
+            stored.set(image.id, image.dataUrl);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  for (const post of posts) {
     const legacy = Object.hasOwn(post, 'media');
     if (!legacy && !Object.hasOwn(post, 'images')) continue;
-    const images = Array.isArray(post.images) ? post.images.filter(validImage).slice(0, 4) : [];
-    if (legacy || !Array.isArray(post.images) || images.length !== post.images.length) {
-      delete post.media;
-      post.images = images;
-      changed = true;
+    const previous = post.images;
+    const images = Array.isArray(previous) ? previous.filter(validImage).slice(0, MAX_IMAGES) : [];
+    for (const image of images) {
+      if (imageURL.test(image.dataUrl)) changed = true;
+      else image.dataUrl = stored.get(image.id);
     }
+    post.images = images.filter(image => imageURL.test(image.dataUrl));
+    if (legacy || !Array.isArray(previous) || post.images.length !== previous.length) changed = true;
+    delete post.media;
   }
   return changed;
 }
 
+function queueStorage(work) {
+  const pending = saveQueue.then(() => navigator.locks
+    ? navigator.locks.request(key, work) : work());
+  saveQueue = pending.catch(() => {});
+  return pending;
+}
+
+function cleanMedia(retainedImages = []) {
+  if (!mediaDB) return;
+  queueStorage(async () => {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (!isV2(saved)) return;
+    const ids = new Set([...statePosts(saved).flatMap(post => post.images || []),
+      ...(imageDraft?.images || []), ...undoImages, ...retainedImages].map(image => image.id));
+    await mediaTransaction('readwrite', store => {
+      const cursor = store.openKeyCursor();
+      cursor.onsuccess = () => {
+        if (!cursor.result) return;
+        if (!ids.has(cursor.result.primaryKey)) store.delete(cursor.result.primaryKey);
+        cursor.result.continue();
+      };
+    });
+  }).catch(() => {});
+}
+
+async function loadServerState() {
+  try {
+    const response = await fetch('/api/state');
+    const remote = response.ok ? await response.json() : null;
+    if (isV2(remote)) return remote;
+  } catch { /* Continue with browser or bundled data. */ }
+}
+
 const capacityMessage = '保存容量がいっぱいです。画像を減らしてください';
 
-function save(syncServer = useServer) {
-  const body = JSON.stringify(state);
+async function save(syncServer = useServer, retainedImages = []) {
+  const snapshot = structuredClone(state);
   try {
-    localStorage.setItem(key, body);
+    await queueStorage(async () => {
+      const posts = statePosts(snapshot);
+      let localBody;
+      try {
+        await mediaTransaction('readwrite', store => {
+          for (const post of posts) {
+            for (const { id, dataUrl } of post.images || []) store.put({ id, dataUrl });
+          }
+        });
+        localBody = JSON.stringify(snapshot, (field, value) => field === 'images' && Array.isArray(value)
+          ? value.map(({ id, source, prompt }) => ({ id, source, prompt })) : value);
+      } catch {
+        localBody = JSON.stringify(snapshot);
+      }
+      localStorage.setItem(key, localBody);
+    });
   } catch (error) {
     const message = error.name === 'QuotaExceededError' ? capacityMessage : 'この端末に保存できませんでした';
     if (sheet.open) imageNotice(message);
@@ -188,13 +293,17 @@ function save(syncServer = useServer) {
     return false;
   }
   if (syncServer) {
-    saveQueue = saveQueue.then(async () => {
+    serverQueue = serverQueue.then(async () => {
       const response = await fetch('/api/state', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot),
       });
       if (!response.ok) throw new Error();
-    }).catch(() => showToast('サーバーに保存できませんでした。この端末には保存されています'));
+    }).catch(() => {
+      // Keep the undo available if the browser save succeeded.
+      if (!undoAction) showToast('サーバーに保存できませんでした。この端末には保存されています');
+    });
   }
+  cleanMedia(retainedImages);
   return true;
 }
 
@@ -434,6 +543,7 @@ async function checkBrain() {
   button.disabled = true;
   button.textContent = '確認中…';
   await new Promise(resolve => setTimeout(resolve, 1000));
+  while (savingPost) await new Promise(resolve => setTimeout(resolve, 20));
 
   const sources = allSources.filter(source => brainEnabled('sources', source) && source.extractedInsights?.length);
   const used = new Set(state.brain.used);
@@ -614,7 +724,7 @@ function closeRow() {
 
 function startPointer(event) {
   dragged = false;
-  if (!event.isPrimary || event.button !== 0 || gesture) return;
+  if (lightbox.open || !event.isPrimary || event.button !== 0 || gesture) return;
   const row = event.target.closest('.row-fg')?.closest('.row');
   if (!row) return;
   gesture = {
@@ -682,6 +792,8 @@ function finishPointer(event) {
 function showToast(message, label, action) {
   clearTimeout(toastTimer);
   undoAction = action;
+  undoImages = [];
+  cleanMedia();
   document.querySelector('#notice').textContent = message;
   undoButton.textContent = label || '';
   undoButton.hidden = !action;
@@ -689,6 +801,8 @@ function showToast(message, label, action) {
   toastTimer = setTimeout(() => {
     toast.hidden = true;
     undoAction = null;
+    undoImages = [];
+    cleanMedia();
   }, 5000);
 }
 
@@ -730,12 +844,13 @@ function animateRemoval(row) {
   }
 }
 
-function decide(row, action, post, index) {
+async function decide(row, action, post, index) {
   const rejected = action === 'reject';
   const [removed] = state.candidates.splice(index, 1);
   const entry = rejected ? null : { post, at: nextTime(post.slot) };
   if (entry) state.posted.push(entry);
-  if (!save()) {
+  if (!await save(useServer, removed.images)) {
+    cleanMedia();
     if (entry) state.posted.pop();
     state.candidates.splice(index, 0, removed);
     return false;
@@ -744,13 +859,17 @@ function decide(row, action, post, index) {
   openRow = null;
   refreshSchedule();
   const message = rejected ? 'ボツにしました' : post.slot ? post.slot + 'に予約しました' : '投稿しました';
-  showToast(message, rejected ? '元に戻す' : '取り消す', () => {
+  showToast(message, rejected ? '元に戻す' : '取り消す', async () => {
     if (entry) state.posted.splice(state.posted.indexOf(entry), 1);
     state.candidates.splice(index, 0, removed);
-    save();
+    if (!await save()) {
+      state.candidates.splice(index, 1);
+      if (entry) state.posted.push(entry);
+    }
     refreshSchedule();
     render();
   });
+  undoImages = removed.images || [];
   return true;
 }
 
@@ -760,7 +879,15 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   window.addEventListener(type, finishPointer);
 }
 
-document.addEventListener('click', event => {
+for (const type of ['click', 'submit', 'change', 'cancel', 'paste']) {
+  document.addEventListener(type, event => {
+    if (ready && !savingPost) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
+
+document.addEventListener('click', async event => {
   if (dragged && event.detail) {
     dragged = false;
     event.preventDefault();
@@ -796,7 +923,8 @@ document.addEventListener('click', event => {
     sheet.showModal();
     sheet.scrollTop = 0;
   } else {
-    decide(row, action, post, index);
+    savingPost = true;
+    try { await decide(row, action, post, index); } finally { savingPost = false; }
   }
 });
 
@@ -817,7 +945,7 @@ main.addEventListener('keydown', event => {
 
 copy.addEventListener('input', () => copy.setCustomValidity(''));
 document.querySelector('#close-sheet').addEventListener('click', () => sheet.close());
-editor.addEventListener('submit', event => {
+editor.addEventListener('submit', async event => {
   event.preventDefault();
   const text = copy.value.trim();
   if (!text) {
@@ -839,12 +967,17 @@ editor.addEventListener('submit', event => {
   state.candidates[index] = after;
   const publish = event.submitter?.value === 'post';
   const row = [...main.querySelectorAll('.row')].find(item => item.dataset.id === after.id);
-  if (!(publish ? decide(row, 'post', after, index) : save())) {
+  savingPost = true;
+  let saved;
+  try { saved = await (publish ? decide(row, 'post', after, index) : save()); }
+  finally { savingPost = false; }
+  if (!saved) {
     state.candidates[index] = before;
     state.edits.length = editCount;
     const savedIds = new Set((before.images || []).map(image => image.id));
     draft.images = draft.images.filter(image => savedIds.has(image.id));
     renderImageEditor();
+    cleanMedia();
     return;
   }
   sheet.close();
@@ -854,39 +987,45 @@ editor.addEventListener('submit', event => {
   }
 });
 
-undoButton.addEventListener('click', () => {
+undoButton.addEventListener('click', async () => {
   clearTimeout(toastTimer);
   toast.hidden = true;
-  undoAction?.();
-  undoAction = null;
+  savingPost = true;
+  try { await undoAction?.(); }
+  finally {
+    undoAction = null;
+    undoImages = [];
+    savingPost = false;
+    cleanMedia();
+  }
 });
 
 async function init() {
+  try { mediaDB = await openMediaDB(); } catch { /* Use localStorage for image data. */ }
   const url = new URL(location.href);
   if (url.searchParams.get('reset') === '1') {
     state = initialState();
-    save();
+    await save();
     url.searchParams.delete('reset');
     history.replaceState(null, '', url);
   } else {
     let local;
     try { local = JSON.parse(localStorage.getItem(key)); } catch { /* Start with server state. */ }
     if (isV2(local)) state = local;
-    if (!state && useServer) {
-      try {
-        const response = await fetch('/api/state');
-        const remote = response.ok ? await response.json() : null;
-        if (isV2(remote)) state = remote;
-      } catch { /* Start with the bundled candidates. */ }
-    }
+    if (!state && useServer) state = await loadServerState();
+    const loaded = state;
     state ??= initialState();
     const categoriesChanged = migrateCategories(state);
     const brainChanged = migrateBrain(state);
-    const imagesChanged = migrateImages(state);
-    if (categoriesChanged || brainChanged || imagesChanged) save(useServer && state !== local);
+    const imagesChanged = await restoreImages(state, useServer && state === local);
+    if (categoriesChanged || brainChanged || imagesChanged || (loaded && state !== local)) {
+      await save(useServer && state !== local && (categoriesChanged || brainChanged));
+    }
   }
   switchTab(tab);
   refreshSchedule();
+  ready = true;
+  cleanMedia();
 }
 
 const imageURL = /^data:image\/(jpeg|png|webp);base64,[a-z\d+/]+={0,2}$/i;
@@ -902,8 +1041,16 @@ const lightboxPages = document.querySelector('#lightbox-pages');
 const lightboxSave = document.querySelector('#lightbox-save');
 const aiStorage = 'xswipe_ai';
 const openAIURL = 'https://api.openai.com/v1/images/generations';
-const geminiURL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent';
-const imageLimit = '画像は最大4枚までです';
+const geminiURL = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const geminiGenerationURL = /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/[^/?#]+:generateContent$/;
+const aiModels = {
+  openai: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst',
+    'gpt-image-2.5-flare', 'gpt-image-2', 'gpt-image-1.5', 'gpt-image-1-mini'],
+  gemini: ['gemini-nano-banana-3', 'gemini-3-pro-image', 'gemini-nano-banana-2.1',
+    'gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image'],
+};
+const modelID = /^[a-zA-Z0-9._-]{1,100}$/;
+const imageLimit = '画像は最大' + MAX_IMAGES + '枚までです';
 const aiExamples = [
   ['図解にまとめる', 'この投稿の要点を、白背景・青のアクセントで、見出しと3つのポイントが一目でわかる図解1枚にまとめてください。'],
   ['比較図にする', 'この投稿の内容を『Before / After』の2列の比較図にして、違いが一目でわかるようにしてください。'],
@@ -915,12 +1062,11 @@ let lightboxImages;
 let lightboxIndex;
 
 function validImage(image) {
-  return image && typeof image.id === 'string' && typeof image.dataUrl === 'string' && imageURL.test(image.dataUrl)
-    && (image.source === 'upload' || image.source === 'ai');
+  return image && typeof image.id === 'string' && (image.source === 'upload' || image.source === 'ai');
 }
 
 function attachmentHTML(post) {
-  return post.images?.length ? '<div class="attachments attachments-' + post.images.length + '"></div>' : '';
+  return post.images?.length ? '<div class="attachments attachments-' + Math.min(post.images.length, 4) + '"></div>' : '';
 }
 
 function imageElement(image, index) {
@@ -945,7 +1091,17 @@ function renderAttachments(posts) {
   main.querySelectorAll('.attachments').forEach((grid, index) => {
     const images = attached[index].images;
     attachmentImages.set(grid, images);
-    grid.append(...images.map(imagePreview));
+    const previews = images.slice(0, 4).map(imagePreview);
+    if (images.length > 4) {
+      const extra = images.length - 4;
+      const badge = document.createElement('span');
+      badge.className = 'image-more';
+      badge.textContent = '+' + extra;
+      badge.setAttribute('aria-hidden', 'true');
+      previews[3].setAttribute('aria-label', 'ほか' + extra + '枚');
+      previews[3].append(badge);
+    }
+    grid.append(...previews);
   });
 }
 
@@ -957,7 +1113,7 @@ function imageNotice(message) {
 
 function renderImageEditor() {
   const { images, controller } = imageDraft;
-  document.querySelector('#image-count').textContent = images.length + '/4枚';
+  document.querySelector('#image-count').textContent = images.length + '/' + MAX_IMAGES + '枚';
   imageList.replaceChildren(...images.map((image, index) => {
     const thumb = document.createElement('div');
     thumb.className = 'image-thumb';
@@ -1007,7 +1163,7 @@ function updateLightbox() {
   const image = lightboxImages[lightboxIndex];
   document.querySelector('#lightbox-image').replaceChildren(imageElement(image, lightboxIndex));
   lightboxPages.hidden = lightboxImages.length < 2;
-  lightboxPages.querySelector('span').textContent = (lightboxIndex + 1) + '/' + lightboxImages.length;
+  lightboxPages.querySelector('span').textContent = (lightboxIndex + 1) + ' / ' + lightboxImages.length;
   lightboxPages.querySelector('[data-step="-1"]').disabled = lightboxIndex === 0;
   lightboxPages.querySelector('[data-step="1"]').disabled = lightboxIndex === lightboxImages.length - 1;
   lightboxSave.href = image.dataUrl;
@@ -1034,6 +1190,23 @@ lightbox.addEventListener('keydown', event => {
   lightboxIndex += event.key === 'ArrowLeft' ? -1 : 1;
   updateLightbox();
 });
+const lightboxImage = document.querySelector('#lightbox-image');
+let lightboxSwipe;
+lightboxImage.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  lightboxSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  lightboxImage.setPointerCapture(event.pointerId);
+});
+lightboxImage.addEventListener('pointerup', event => {
+  if (lightboxSwipe?.id !== event.pointerId) return;
+  const dx = event.clientX - lightboxSwipe.x;
+  const dy = event.clientY - lightboxSwipe.y;
+  lightboxSwipe = null;
+  if (Math.abs(dx) < 35 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+  lightboxIndex -= Math.sign(dx);
+  updateLightbox();
+});
+lightboxImage.addEventListener('lostpointercapture', () => { lightboxSwipe = null; });
 lightbox.addEventListener('click', event => {
   if (event.target === lightbox) lightbox.close();
 });
@@ -1071,7 +1244,7 @@ function activeDraft(draft) {
 
 function appendImage(draft, dataUrl, source, prompt) {
   if (!activeDraft(draft)) return false;
-  if (draft.images.length >= 4) {
+  if (draft.images.length >= MAX_IMAGES) {
     imageNotice(source === 'ai' ? imageLimit + '。×で削除してください' : imageLimit);
     return false;
   }
@@ -1093,7 +1266,7 @@ async function addFiles(files) {
   try {
     for (const file of files) {
       if (!activeDraft(draft)) return;
-      if (draft.images.length >= 4) {
+      if (draft.images.length >= MAX_IMAGES) {
         messages.add(imageLimit);
         break;
       }
@@ -1136,9 +1309,25 @@ sheet.addEventListener('close', () => {
   if (sheet.open) return;
   imageDraft?.controller?.abort();
   imageDraft = null;
+  cleanMedia();
   imageList.replaceChildren();
   refreshAISettings(editSettings);
 });
+
+function savedModel(settings, provider) {
+  const model = settings?.models?.[provider];
+  return typeof model === 'string' && modelID.test(model) ? model : aiModels[provider][0];
+}
+
+function displayModelOptions(details, provider, model) {
+  const select = details.querySelector('.ai-model');
+  const custom = details.querySelector('.ai-custom-model');
+  const models = aiModels[provider];
+  select.replaceChildren(...models.map(id => new Option(id, id)), new Option('カスタム（モデル名を入力）', ''));
+  select.value = models.includes(model) ? model : '';
+  custom.value = select.value ? '' : model;
+  custom.closest('label').hidden = Boolean(select.value);
+}
 
 function readAISettings() {
   try {
@@ -1152,6 +1341,7 @@ function refreshAISettings(details) {
   const settings = readAISettings();
   const provider = settings?.provider || 'openai';
   details.querySelector('input[value="' + provider + '"]').checked = true;
+  displayModelOptions(details, provider, savedModel(settings, provider));
   details.querySelector('.ai-key').value = '';
   details.querySelector('.ai-key-status').textContent = settings
     ? '保存済み（末尾4文字 ****' + (settings.key.length > 4 ? settings.key.slice(-4) : '****') + '）' : '';
@@ -1162,8 +1352,19 @@ function mountAISettings(details) {
   details.append(document.querySelector('#ai-settings-template').content.cloneNode(true));
   refreshAISettings(details);
   const input = details.querySelector('.ai-key');
-  input.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing) return;
+  const select = details.querySelector('.ai-model');
+  const custom = details.querySelector('.ai-custom-model');
+  details.addEventListener('change', event => {
+    if (event.target.name === 'ai-provider') {
+      const provider = event.target.value;
+      displayModelOptions(details, provider, savedModel(readAISettings(), provider));
+    } else if (event.target === select) {
+      custom.closest('label').hidden = Boolean(select.value);
+      if (!select.value) custom.focus();
+    }
+  });
+  details.addEventListener('keydown', event => {
+    if (![input, custom].includes(event.target) || event.key !== 'Enter' || event.isComposing) return;
     event.preventDefault();
     details.querySelector('[data-key-action="save"]').click();
   });
@@ -1171,7 +1372,15 @@ function mountAISettings(details) {
     const action = event.target.closest('button')?.dataset.keyAction;
     if (!action) return;
     const status = details.querySelector('.ai-key-status');
-    const keyValue = input.value.trim();
+    const settings = readAISettings();
+    const provider = details.querySelector('input[name="ai-provider"]:checked').value;
+    const keyValue = input.value.trim() || (settings?.provider === provider ? settings.key : '');
+    const model = select.value || custom.value;
+    if (action === 'save' && !modelID.test(model)) {
+      status.textContent = 'モデルIDは半角英数字と . - _ のみで、1〜100文字で入力してください';
+      custom.focus();
+      return;
+    }
     if (action === 'save' && !keyValue) {
       status.textContent = '接続キーを入力してください';
       input.focus();
@@ -1181,8 +1390,9 @@ function mountAISettings(details) {
       if (action === 'delete') {
         localStorage.removeItem(aiStorage);
       } else {
-        const provider = details.querySelector('input:checked').value;
-        localStorage.setItem(aiStorage, JSON.stringify({ provider, key: keyValue }));
+        const models = { openai: savedModel(settings, 'openai'), gemini: savedModel(settings, 'gemini') };
+        models[provider] = model;
+        localStorage.setItem(aiStorage, JSON.stringify({ provider, key: keyValue, models }));
       }
       document.querySelectorAll('.ai-settings').forEach(refreshAISettings);
       if (action === 'delete') status.textContent = '接続キーを削除しました';
@@ -1227,7 +1437,7 @@ document.querySelector('#ai-copy-prompt').addEventListener('click', async () => 
 });
 
 function fetchAI(url, options) {
-  if (new URLSearchParams(location.search).get('mockai') !== '1' || ![openAIURL, geminiURL].includes(url)) {
+  if (new URLSearchParams(location.search).get('mockai') !== '1' || (url !== openAIURL && !geminiGenerationURL.test(url))) {
     return fetch(url, options);
   }
   const canvas = document.createElement('canvas');
@@ -1269,14 +1479,16 @@ async function downloadGeneratedImage(value, signal) {
 
 async function generateImage(settings, prompt, signal) {
   const openai = settings.provider === 'openai';
-  const response = await fetchAI(openai ? openAIURL : geminiURL, {
+  const model = savedModel(settings, settings.provider);
+  const url = openai ? openAIURL : geminiURL + encodeURIComponent(model) + ':generateContent';
+  const response = await fetchAI(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(openai ? { Authorization: 'Bearer ' + settings.key } : { 'x-goog-api-key': settings.key }),
     },
     body: JSON.stringify(openai
-      ? { model: 'gpt-image-1', prompt, n: 1, size: '1024x1024', quality: 'medium' }
+      ? { model, prompt, n: 1, size: '1024x1024', quality: 'medium' }
       : { contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['IMAGE', 'TEXT'] } }),
     signal,
     credentials: 'omit',
@@ -1308,7 +1520,7 @@ aiGenerate.addEventListener('click', async () => {
   if (!draft || draft.controller) return;
   const instruction = aiPrompt.value.trim();
   if (!instruction) return imageNotice('指示を入れてください');
-  if (draft.images.length >= 4) return imageNotice(imageLimit + '。×で削除してください');
+  if (draft.images.length >= MAX_IMAGES) return imageNotice(imageLimit + '。×で削除してください');
   const settings = readAISettings();
   if (!settings) {
     editSettings.open = true;

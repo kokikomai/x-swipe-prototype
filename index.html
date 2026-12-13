@@ -92,6 +92,8 @@
         <label><input type="radio" name="ai-provider" value="gemini"><span>Gemini</span></label>
       </div>
     </fieldset>
+    <label>モデル <select class="ai-model"></select></label>
+    <label hidden>モデルID <input type="text" class="ai-custom-model" autocomplete="off"></label>
     <label>接続キー <input type="password" autocomplete="off" class="ai-key"></label>
     <p class="image-hint">キーはこの端末のブラウザの中にだけ保存され、公開ページやサーバーには送られません（画像を作るときにOpenAI/Googleへ直接送ります）。</p>
     <p class="ai-key-status" role="status"></p>
