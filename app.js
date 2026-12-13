@@ -1,0 +1,473 @@
+'use strict';
+
+const drafts = [
+  [1, 'AIの部下だけで事業を回す実験をしてる。最初につまずいたのはAIの性能じゃなく、僕が何を任せたいのか言語化できてなかったこと。'],
+  [2, '本物の過去12年のデータで検証した。FX自動売買は100万→55万、ニュース自動買いは100万→11万、持ちっぱなしは100万→287万。「放置で儲かる」の売り文句は、僕の検証では詐欺だった。', ['相場のメモ帳', 'market_note', '毎月の成績が良くても、12年持たせると結果はどう変わるんだろう。']],
+  [0, 'Levelaで新しい施策を始める前に、今週やめる仕事を一つ決める。空き時間がないのに新しいことを始めても、結局どれも中途半端になる。'],
+  [5, '営業力は、人の行動や思考を誘導するコミュニケーション能力だと思う。押し切るんじゃなくて、相手が自分で次の一歩を決められる状態をつくる。', ['商談のふり返り', 'sales_log', '話す量を半分にしたら、相手から次の打ち合わせの日程を提案された。']],
+  [3, '渋谷の新オフィス、まずホワイトボードを置いた。席の数より、その場で図を書いて話を決められる場所を増やしたかった。'],
+  [4, '採用では成功談より、一度うまくいかなかった仕事を聞く。何を見落として、次に何を変えたか。そこに普段の仕事の仕方が出る。'],
+  [1, 'AIに仕事を振るときは、納品物の見本を一つ渡す。指示を十行足すより、「この粒度で頼む」の一枚でだいぶ手戻りが減った。', ['チーム運営メモ', 'team_notes', '依頼文を書く前に成果物の見本を探すようにしたら、レビューが早くなった。']],
+  [2, '自動売買の検証で一番見たかったのは利益じゃなく、連敗に何ヶ月耐える必要があるか。途中で手を止めるなら、最後のグラフは自分の成績にならない。'],
+  [0, '今週からLevelaの定例は、数字が動いた理由から話す。数字を読み上げるだけなら事前に見ればいい。集まる時間は次に何を変えるかに使う。'],
+  [4, '採用面談で「何でもやります」より、今すぐ任せてほしい仕事を一つ挙げてくれる人に興味がある。入社後の会話が想像できるから。', ['採用日誌', 'hire_diary', '面談の最後に「初日にぜひやりたいこと」を聞いてみた。']],
+  [5, '商談の最後は「検討してください」で終えない。誰がいつ何を確認すれば判断できるか、一緒に書き出す。そこまでやると双方が楽になる。'],
+  [3, '渋谷に移ってから、打ち合わせが終わった後の立ち話で意思決定することが増えた。いい椅子より、立ち止まれる余白にお金を使ってよかった。'],
+];
+
+const templates = [
+  [['今週のLevelaは、前から続けていた会議を一つ減ら', '議題は先に文章で共有する'], ['Levelaの定例で決めることを一つに絞りま', '報告は先に読んでおく形にした']],
+  [['AIに任せた仕事を、人が確認する順番から見直', '根拠と結論が同じ画面にあると確認しやすい'], ['AIの部下に、どこで僕を呼ぶかまで伝えま', '確認が必要な判断を先に決めておく']],
+  [['自動売買の検証結果を、手数料込みで出し直', '12年分を並べると、勝った月だけでは見えない差が出る'], ['自動売買の検証では、最大の損失も表に入れま', '途中で続けられなくなると、最終成績に意味がない']],
+  [['渋谷の新オフィスで、空いていた壁を打ち合わせに使い始めま', '図を残しておくと、翌日の議論が早い'], ['渋谷のオフィスで、短い相談の場を入口の近くに移', '席に戻る前に話ができると、返事が早い']],
+  [['採用面談で、最近うまくいかなかった仕事を聞きま', '次の一手に、その人の考え方が出る'], ['採用面談の質問を、入社後に頼む仕事から考え直', '扱う課題を具体的に話すと、候補者からの質問も変わる']],
+  [['商談の最後に、誰が次に動くかを書き出', '行動が決まるところまでが営業の仕事だと思う'], ['営業の振り返りで、相手が何を持ち帰ったかを聞きま', 'こちらが何を話したかより、次の行動を知りたい']],
+];
+const completions = {
+  'した': '次に試すことを決めた。', 'だ': '今週の方針だ。', 'です': '今週の方針です。',
+  'ます': '来週も確認します。', 'ました': 'そのまま続けることにしました。',
+  'でした': '今週の試みでした。', 'よ': '続けるかは結果で決めるよ。', 'ね': '結果を見て決めたいね。',
+};
+
+
+const key = 'xswipe_v2';
+// The Node server (server.js on port 3200) is the only host with /api/state.
+// On static hosts (GitHub Pages etc.) skip /api calls and use localStorage only.
+const useServer = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '3200';
+const widths = { right: 156, left: 82 };
+const endings = ['でした', 'ました', 'です', 'ます', 'した', 'だった', 'だ', 'よ', 'ね'];
+const main = document.querySelector('#main');
+const nav = document.querySelector('#nav');
+const toast = document.querySelector('#toast');
+const undoButton = document.querySelector('#undo');
+const sheet = document.querySelector('#sheet');
+const editor = document.querySelector('#editor');
+const copy = document.querySelector('#copy');
+let tab = 'candidates';
+let state;
+let openRow;
+let gesture;
+let dragged = false;
+let editing;
+let undoAction;
+let toastTimer;
+let scheduleTimer;
+let saveQueue = Promise.resolve();
+
+function initialState() {
+  return {
+    version: 2,
+    serial: 0,
+    candidates: drafts.map(([theme, text, quote], id) => ({ id: 'draft-' + id, theme, text, quote })),
+    posted: [],
+    edits: [],
+  };
+}
+
+function isV2(value) {
+  return value?.version === 2 && Number.isSafeInteger(value.serial)
+    && ['candidates', 'posted', 'edits'].every(field => Array.isArray(value[field]));
+}
+
+function save() {
+  const body = JSON.stringify(state);
+  try { localStorage.setItem(key, body); } catch { /* Server storage is still available. */ }
+  if (!useServer) return;
+  saveQueue = saveQueue.then(async () => {
+    const response = await fetch('/api/state', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+    });
+    if (!response.ok) throw new Error('保存できませんでした');
+  }).catch(error => console.warn(error.message));
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+}
+
+function rowHTML(post) {
+  const quote = post.quote ? '<blockquote class="quote"><div class="byline"><strong>'
+    + escapeHTML(post.quote[0]) + '</strong><span class="handle">@' + escapeHTML(post.quote[1])
+    + '</span></div><p class="copy">' + escapeHTML(post.quote[2]) + '</p></blockquote>' : '';
+  return '<article class="row" data-id="' + escapeHTML(post.id) + '">'
+    + '<div class="reveal reveal-left" inert><button type="button" class="publish" data-action="post">投稿</button>'
+    + '<button type="button" class="edit" data-action="edit">編集</button></div>'
+    + '<div class="reveal reveal-right" inert><button type="button" class="reject" data-action="reject">ボツ</button></div>'
+    + '<div class="row-fg" tabindex="0"><span class="avatar" aria-hidden="true">康</span>'
+    + '<div class="post-body"><div class="byline"><strong>康樹</strong><span class="handle">@koki_komai</span></div>'
+    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + quote + '</div></div></article>';
+}
+
+function length(text) {
+  return Array.from(text).length;
+}
+
+function endingCounts(text) {
+  const counts = {};
+  for (const sentence of text.split(/[。！？!?\n]+/)) {
+    const ending = endings.find(term => sentence.trim().endsWith(term));
+    if (ending) counts[ending] = (counts[ending] || 0) + 1;
+  }
+  return counts;
+}
+
+function recordEdit(before, after, theme) {
+  if (before === after) return;
+  const oldEndings = endingCounts(before);
+  const newEndings = endingCounts(after);
+  state.edits.push({
+    theme,
+    length: length(after),
+    delta: length(after) - length(before),
+    endings: newEndings,
+    removed: endings.filter(term => (oldEndings[term] || 0) > (newEndings[term] || 0)),
+  });
+}
+
+function learning() {
+  const edited = state.edits.map(edit => ({
+    ...edit, weight: 2,
+  }));
+  const accepted = state.posted.map(({ post }) => ({
+    theme: post.theme, length: length(post.text), endings: endingCounts(post.text), removed: [], weight: 1,
+  }));
+  const samples = [...accepted, ...edited];
+  const scores = new Map();
+  const themes = new Map();
+  let totalLength = 0;
+  let totalWeight = 0;
+  for (const sample of samples) {
+    totalLength += sample.length * sample.weight;
+    totalWeight += sample.weight;
+    themes.set(sample.theme, (themes.get(sample.theme) || 0) + sample.weight);
+    for (const [term, count] of Object.entries(sample.endings)) {
+      scores.set(term, (scores.get(term) || 0) + count * sample.weight);
+    }
+    for (const term of sample.removed) scores.set(term, (scores.get(term) || 0) - 2);
+  }
+  return {
+    average: totalWeight ? Math.round(totalLength / totalWeight) : 0,
+    endings: [...scores].filter(([, score]) => score > 0).sort((a, b) => b[1] - a[1]).map(([term]) => term),
+    themes: [...themes].sort((a, b) => b[1] - a[1]).map(([theme]) => theme),
+  };
+}
+
+function render() {
+  closeRow();
+  if (tab === 'candidates') {
+    main.innerHTML = state.candidates.map(rowHTML).join('') || '<p class="empty">候補はありません</p>';
+  } else if (tab === 'posted') {
+    const posts = state.posted.filter(entry => entry.at <= Date.now()).slice().reverse();
+    main.innerHTML = posts.map(({ post }) => '<p class="posted">' + escapeHTML(post.text) + '</p>').join('')
+      || '<p class="empty">投稿済みの本文はありません</p>';
+  } else {
+    const rules = learning();
+    const summary = rules.average
+      ? '<p>よく使う語尾は' + (rules.endings.length ? '「' + escapeHTML(rules.endings.slice(0, 3).join('」「')) + '」です。' : 'まだ見つかっていません。')
+        + '</p><p>本文は平均' + rules.average + '文字です。</p>'
+      : '<p>投稿したり本文を直したりすると、語尾や文字数の好みがここに表示されます。</p>';
+    main.innerHTML = '<section class="learn">' + summary
+      + '<button type="button" class="publish" data-action="generate">学習を反映して新しい案を3本つくる</button></section>';
+  }
+}
+
+function switchTab(next) {
+  tab = next;
+  for (const button of nav.querySelectorAll('button')) {
+    if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  render();
+  window.scrollTo(0, 0);
+}
+
+function generate() {
+  const rules = learning();
+  const [preferred] = rules.themes;
+  const topics = [...new Set([...rules.themes, ...templates.keys()])].filter(theme => theme !== preferred);
+  const generation = state.serial++;
+  const target = rules.average || 65;
+  const ending = rules.endings[0];
+  const posts = Array.from({ length: 3 }, (_, index) => {
+    const theme = preferred !== undefined && index === 0 ? preferred : topics[(generation + index) % topics.length];
+    const [stem, detail] = templates[theme][(generation + index) % templates[theme].length];
+    const plain = stem.replace(/絞りま$/, '絞っ').replace(/聞きま$/, '聞い')
+      .replace(/([めえれ])ま$/, '$1').replace(/(減ら|見直|出し直|考え直|移|書き出)$/, '$1し') + 'た。';
+    const polite = stem + (stem.endsWith('ま') ? 'した。' : 'しました。');
+    const first = ['です', 'でした', 'ます', 'ました'].includes(ending) ? polite : plain;
+    const last = ending === 'した' ? 'その場で次の一手を決めた。' : ending === 'だった' ? '手応えのある試みだった。' : completions[ending] || '';
+    const options = [first + last, first + detail + '。' + last,
+      first + detail + '。次に試すことも、その場で一つ決めた。' + last];
+    const text = options.sort((a, b) => Math.abs(length(a) - target) - Math.abs(length(b) - target))[0];
+    return { id: 'generated-' + generation + '-' + index, theme, text };
+  });
+  state.candidates.unshift(...posts);
+  save();
+  switchTab('candidates');
+}
+
+function setOffset(row, offset) {
+  row.style.setProperty('--offset', offset + 'px');
+}
+
+function reveal(row, offset) {
+  for (const panel of row.querySelectorAll('.reveal')) {
+    panel.inert = !(offset > 0 && panel.classList.contains('reveal-left')
+      || offset < 0 && panel.classList.contains('reveal-right'));
+  }
+  setOffset(row, offset);
+  openRow = offset ? { row, offset } : null;
+}
+
+function closeRow() {
+  if (openRow) reveal(openRow.row, 0);
+}
+
+function startPointer(event) {
+  dragged = false;
+  if (!event.isPrimary || event.button !== 0 || gesture) return;
+  const row = event.target.closest('.row-fg')?.closest('.row');
+  if (!row) return;
+  gesture = {
+    row, id: event.pointerId, x: event.clientX, y: event.clientY,
+    base: openRow?.row === row ? openRow.offset : 0,
+    mode: null, samples: [{ x: event.clientX, time: event.timeStamp }],
+  };
+}
+
+function movePointer(event) {
+  const current = gesture;
+  if (!current || current.id !== event.pointerId) return;
+  const dx = event.clientX - current.x;
+  const dy = event.clientY - current.y;
+  if (!current.mode) {
+    if (Math.hypot(dx, dy) < 9) return;
+    current.mode = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'horizontal' : 'vertical';
+    dragged = true;
+    if (current.mode === 'horizontal') {
+      if (openRow?.row !== current.row) closeRow();
+      const fg = current.row.querySelector('.row-fg');
+      // Start at the current visual position if a snap is still running.
+      current.base = new DOMMatrixReadOnly(getComputedStyle(fg).transform).m41;
+      current.row.classList.add('dragging');
+      current.row.setPointerCapture(event.pointerId);
+    }
+  }
+
+  if (current.mode !== 'horizontal') return;
+  if (event.cancelable) event.preventDefault();
+  const offset = Math.max(-widths.left, Math.min(widths.right, current.base + dx));
+  current.offset = offset;
+  setOffset(current.row, offset);
+  current.samples.push({ x: event.clientX, time: event.timeStamp });
+  while (current.samples.length > 2 && event.timeStamp - current.samples[0].time > 90) current.samples.shift();
+}
+
+function finishPointer(event) {
+  const current = gesture;
+  if (!current || current.id !== event.pointerId) return;
+  // Moving capture from the touched child to the row also fires lostpointercapture on that child.
+  if (event.type === 'lostpointercapture' && event.target !== current.row) return;
+  gesture = null;
+  if (current.mode !== 'horizontal') return;
+
+  const { row, offset, samples } = current;
+  if (event.type === 'pointerup' && event.cancelable) event.preventDefault();
+  row.classList.remove('dragging');
+  if (event.type !== 'pointerup') {
+    setOffset(row, openRow?.row === row ? openRow.offset : 0);
+    return;
+  }
+
+  const width = offset > 0 ? widths.right : widths.left;
+  const sample = samples[0];
+  const elapsed = event.timeStamp - sample.time;
+  const velocity = elapsed > 0 && elapsed <= 110 ? (event.clientX - sample.x) / elapsed : 0;
+  const direction = Math.sign(offset);
+  const projectedSpeed = velocity * direction;
+  const shouldOpen = offset !== 0 && (projectedSpeed > 0.5
+    || (projectedSpeed >= -0.5 && Math.abs(offset) > width * 0.4));
+  reveal(row, shouldOpen ? width * direction : 0);
+}
+
+function showToast(message, label, action) {
+  clearTimeout(toastTimer);
+  undoAction = action;
+  document.querySelector('#notice').textContent = message;
+  undoButton.textContent = label || '';
+  undoButton.hidden = !action;
+  toast.hidden = false;
+  toastTimer = setTimeout(() => {
+    toast.hidden = true;
+    undoAction = null;
+  }, 5000);
+}
+
+function nextTime(slot) {
+  if (!slot) return Date.now();
+  const [hour, minute] = slot.split(':').map(Number);
+  const date = new Date();
+  date.setHours(hour, minute, 0, 0);
+  if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1);
+  return date.getTime();
+}
+
+function refreshSchedule() {
+  clearTimeout(scheduleTimer);
+  const now = Date.now();
+  const next = Math.min(...state.posted.map(entry => entry.at).filter(at => at > now));
+  if (Number.isFinite(next)) {
+    scheduleTimer = setTimeout(() => {
+      if (tab === 'posted') render();
+      refreshSchedule();
+    }, Math.min(next - now, 2147483647));
+  }
+}
+
+function removeCandidate(row, index) {
+  const height = row.getBoundingClientRect().height;
+  row.inert = true;
+  const removed = state.candidates.splice(index, 1)[0];
+  const finish = () => {
+    if (!row.isConnected) return;
+    row.remove();
+    if (!main.children.length) render();
+  };
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    row.animate([{ height: height + 'px' }, { height: '0px', borderBottomWidth: '0px' }], {
+      duration: 180, easing: 'ease-out', fill: 'forwards',
+    }).onfinish = finish;
+  } else {
+    finish();
+  }
+  return removed;
+}
+
+function decide(row, action, post, index) {
+  const rejected = action === 'reject';
+  const removed = removeCandidate(row, index);
+  const entry = rejected ? null : { post, at: nextTime(post.slot) };
+  if (entry) state.posted.push(entry);
+  openRow = null;
+  save();
+  refreshSchedule();
+  const message = rejected ? 'ボツにしました' : post.slot ? post.slot + 'に予約しました' : '投稿しました';
+  showToast(message, rejected ? '元に戻す' : '取り消す', () => {
+    if (entry) state.posted.splice(state.posted.indexOf(entry), 1);
+    state.candidates.splice(index, 0, removed);
+    save();
+    refreshSchedule();
+    render();
+  });
+}
+
+document.addEventListener('pointerdown', startPointer);
+window.addEventListener('pointermove', movePointer, { passive: false });
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  window.addEventListener(type, finishPointer);
+}
+
+document.addEventListener('click', event => {
+  if (dragged && event.detail) {
+    dragged = false;
+    event.preventDefault();
+    return;
+  }
+  const button = event.target.closest('button');
+  const action = button?.dataset.action;
+  const row = event.target.closest('.row');
+  if (!action || row !== openRow?.row) closeRow();
+  if (button?.dataset.tab) switchTab(button.dataset.tab);
+  if (action === 'generate') generate();
+  if (!row || !action || row.inert) return;
+  const index = state.candidates.findIndex(post => post.id === row.dataset.id);
+  if (index < 0) return;
+  const post = state.candidates[index];
+  if (action === 'edit') {
+    closeRow();
+    editing = post.id;
+    copy.value = post.text;
+    copy.setCustomValidity('');
+    editor.elements.slot.value = post.slot || '';
+    sheet.showModal();
+  } else {
+    decide(row, action, post, index);
+  }
+});
+
+main.addEventListener('keydown', event => {
+  const row = event.target.closest('.row');
+  if (!row) return;
+  if (event.key === 'Escape') {
+    closeRow();
+    row.querySelector('.row-fg').focus();
+  }
+  if (!event.target.classList.contains('row-fg') || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  closeRow();
+  const offset = event.key === 'ArrowRight' ? widths.right : -widths.left;
+  reveal(row, offset);
+  row.querySelector(offset > 0 ? '.reveal-left button' : '.reveal-right button').focus();
+});
+
+copy.addEventListener('input', () => copy.setCustomValidity(''));
+document.querySelector('#close-sheet').addEventListener('click', () => sheet.close());
+editor.addEventListener('submit', event => {
+  event.preventDefault();
+  const text = copy.value.trim();
+  if (!text) {
+    copy.setCustomValidity('本文を入力してください。');
+    copy.reportValidity();
+    return;
+  }
+  const index = state.candidates.findIndex(post => post.id === editing);
+  if (index < 0) return sheet.close();
+  const before = state.candidates[index];
+  const after = { ...before, text, slot: editor.elements.slot.value };
+  recordEdit(before.text, after.text, after.theme);
+  state.candidates[index] = after;
+  sheet.close();
+  if (event.submitter.value === 'post') {
+    const row = [...main.querySelectorAll('.row')].find(item => item.dataset.id === after.id);
+    decide(row, 'post', after, index);
+  } else {
+    save();
+    render();
+    showToast('保存しました');
+  }
+});
+
+undoButton.addEventListener('click', () => {
+  clearTimeout(toastTimer);
+  toast.hidden = true;
+  undoAction?.();
+  undoAction = null;
+});
+
+async function init() {
+  const url = new URL(location.href);
+  if (url.searchParams.get('reset') === '1') {
+    state = initialState();
+    save();
+    url.searchParams.delete('reset');
+    history.replaceState(null, '', url);
+  } else {
+    let local;
+    try { local = JSON.parse(localStorage.getItem(key)); } catch { /* Start with server state. */ }
+    if (isV2(local)) state = local;
+    if (!state && useServer) {
+      try {
+        const response = await fetch('/api/state');
+        const remote = response.ok ? await response.json() : null;
+        if (isV2(remote)) state = remote;
+      } catch { /* Start with the bundled candidates. */ }
+    }
+    state ??= initialState();
+  }
+  switchTab(tab);
+  refreshSchedule();
+}
+
+init();

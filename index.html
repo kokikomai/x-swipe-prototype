@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+  <title>スワイプ投稿</title>
+</head>
+<body>
+  <header><h1>スワイプ投稿</h1></header>
+  <main id="main"></main>
+  <nav id="nav" aria-label="メインナビゲーション">
+    <button type="button" data-tab="candidates" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg>候補
+    </button>
+    <button type="button" data-tab="posted">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 12l3 3 5-6"/></svg>投稿済み
+    </button>
+    <button type="button" data-tab="learn">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 2.9 7.1L22 12l-7.1 2.9L12 22l-2.9-7.1L2 12l7.1-2.9L12 2Z"/></svg>学習
+    </button>
+  </nav>
+  <div id="toast" hidden><span role="status" id="notice"></span><button type="button" id="undo">取り消す</button></div>
+  <dialog id="sheet" aria-labelledby="edit-label">
+    <form id="editor">
+      <div class="edit-heading"><label id="edit-label" for="copy">本文を編集</label><button type="button" id="close-sheet" aria-label="閉じる">×</button></div>
+      <textarea id="copy" rows="5" required></textarea>
+      <fieldset>
+        <legend>予約時刻</legend>
+        <div class="slots">
+          <label><input type="radio" name="slot" value="" checked><span>今すぐ</span></label>
+          <label><input type="radio" name="slot" value="7:30"><span>7:30</span></label>
+          <label><input type="radio" name="slot" value="12:15"><span>12:15</span></label>
+          <label><input type="radio" name="slot" value="20:30"><span>20:30</span></label>
+        </div>
+      </fieldset>
+      <div class="edit-actions">
+        <button type="submit" class="publish" value="post">保存して投稿</button>
+        <button type="submit" class="edit" value="save">保存</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
