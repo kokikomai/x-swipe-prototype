@@ -208,6 +208,7 @@ body.composer-open { overflow: hidden; }
   background: #fff;
 }
 .composer-tool {
+  flex: none;
   position: relative;
   display: grid;
   place-items: center;
@@ -258,29 +259,30 @@ body.composer-open { overflow: hidden; }
   font-size: 14px;
 }
 #character-ring {
-  display: grid;
-  place-items: center;
-  min-width: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-inline-start: auto;
   padding-inline-start: 8px;
   border-inline-start: 1px solid var(--line);
-  font-size: 10px;
-  font-weight: 700;
+  color: var(--muted);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-#character-ring > * { grid-area: 1 / 1; }
 #character-ring svg {
-  width: 24px;
-  height: 24px;
+  flex: none;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: var(--line);
   stroke-width: 3px;
   transform: rotate(-90deg);
 }
 #character-progress { stroke: var(--blue); }
-#character-ring.is-near svg, #character-ring.is-over svg { width: 30px; height: 30px; }
 #character-ring.is-near #character-progress { stroke: #ffd400; }
-#character-ring.is-over, #character-ring.is-over #character-progress { color: #f4212e; stroke: #f4212e; }
+#character-ring.is-over { color: #f4212e; }
+#character-ring.is-over #character-progress { stroke: #f4212e; }
 #copy {
   display: block;
   width: 100%;

@@ -1787,14 +1787,15 @@ document.querySelector('#clear-schedule').addEventListener('click', () => {
 });
 
 function updateCharacterRing() {
-  const limit = 140;
-  const remaining = limit - Array.from(copy.value).length;
-  const progress = Math.min(100, (limit - remaining) / limit * 100);
+  const limit = 25_000;
+  const count = Array.from(copy.value).length;
+  const over = count > limit;
+  const progress = Math.min(100, count / limit * 100);
   characterProgress.setAttribute('stroke-dasharray', progress + ' 100');
-  characterRing.classList.toggle('is-near', remaining >= 0 && remaining < 20);
-  characterRing.classList.toggle('is-over', remaining < 0);
-  characterRemaining.textContent = remaining < 20 ? remaining : '';
-  characterRing.setAttribute('aria-label', remaining < 0 ? -remaining + '字超過' : '残り' + remaining + '字');
+  characterRing.classList.toggle('is-near', count > limit * 0.9 && !over);
+  characterRing.classList.toggle('is-over', over);
+  characterRemaining.textContent = over ? (count - limit) + '字超過' : count + '字';
+  characterRing.setAttribute('aria-label', '現在' + count + '字');
 }
 
 function resizeCopy() {
