@@ -58,6 +58,7 @@ let state;
 let openRow;
 let gesture;
 let dragged = false;
+const expandedFolds = new Set();
 let editing;
 let pendingPublish;
 let undoAction;
@@ -408,26 +409,54 @@ function sampleByline() {
     + '</strong><span class="handle">' + escapeHTML(sampleAuthor.handle) + '</span></div>';
 }
 
+function foldedText(text) {
+  const lines = text.split('\n');
+  let preview;
+  if (lines.length >= 6) {
+    preview = lines.slice(0, 5).join('\n');
+  } else {
+    const chars = Array.from(text);
+    if (chars.length <= 150) return null;
+    preview = chars.slice(0, 145).join('');
+  }
+  return preview.replace(/[ \t]+([、。！？,.!?])/g, '$1').trimEnd() + '…';
+}
+
+function foldableTextHTML(value, key, className = 'copy') {
+  const text = String(value);
+  const paragraph = className ? '<p class="' + className + '"' : '<p';
+  const preview = key ? foldedText(text) : null;
+  if (preview === null) return paragraph + '>' + escapeHTML(text) + '</p>';
+
+  const expanded = expandedFolds.has(key);
+  return paragraph + ' data-full-text="' + escapeHTML(text) + '">'
+    + escapeHTML(expanded ? text : preview) + '</p>'
+    + '<button type="button" class="show-more-btn' + (expanded ? ' is-less' : '')
+    + '" data-action="toggle-more" data-fold-key="' + escapeHTML(key) + '" aria-expanded="' + expanded + '">'
+    + (expanded ? '折りたたむ' : 'もっと見る') + '</button>';
+}
+
 function rowHTML(post) {
+  const foldKey = 'cand:' + post.id;
   const quote = post.quote ? '<blockquote class="quote"><div class="byline"><strong>'
     + escapeHTML(post.quote[0]) + '</strong><span class="handle">@' + escapeHTML(post.quote[1])
-    + '</span></div><p class="copy">' + escapeHTML(post.quote[2]) + '</p></blockquote>' : '';
+    + '</span></div>' + foldableTextHTML(post.quote[2], foldKey + ':quote') + '</blockquote>' : '';
   return '<article class="row" data-id="' + escapeHTML(post.id) + '">'
     + '<div class="reveal reveal-left" inert><button type="button" class="publish" data-action="post">投稿</button>'
     + '<button type="button" class="edit" data-action="edit">編集</button></div>'
     + '<div class="reveal reveal-right" inert><button type="button" class="reject" data-action="reject">ボツ</button></div>'
     + '<div class="row-fg" tabindex="0">' + sampleByline()
-    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + postTags(post) + attachmentHTML(post) + quote + '</div></div></article>';
+    + foldableTextHTML(post.text, foldKey) + postTags(post) + attachmentHTML(post) + quote + '</div></div></article>';
 }
 
 function replyBadge(kind) {
   return '<span class="reply-kind reply-kind-' + kind + '">' + replyLabels[kind] + '</span>';
 }
 
-function originHTML(origin, kind) {
-  return '<blockquote class="reply-origin"><div class="byline">' + (kind ? replyBadge(kind) : '')
+function originHTML(origin, foldKey) {
+  return '<blockquote class="reply-origin"><div class="byline">'
     + '<strong>' + escapeHTML(origin.author) + '</strong><span class="handle">' + escapeHTML(origin.handle)
-    + '</span></div><p class="copy">' + escapeHTML(origin.body) + '</p>'
+    + '</span></div>' + foldableTextHTML(origin.body, foldKey)
     + '<p class="reply-context">' + escapeHTML(sampleAuthor.handle) + ' の『' + escapeHTML(origin.target) + '』へ</p></blockquote>';
 }
 
@@ -437,7 +466,7 @@ function replyActionHTML(kind, className) {
     + '" aria-label="' + label + 'で返す">' + label + '</button>';
 }
 
-function incomingPostHTML(post, className = '') {
+function incomingPostHTML(post, className = '', foldKey) {
   const handle = escapeHTML('@' + post.handle.replace(/^@+/, ''));
   const avatarColor = Array.from(post.handle).reduce((sum, char) => sum + char.codePointAt(0), 0) % 6;
   return '<div class="incoming-post ' + className + '">'
@@ -445,14 +474,15 @@ function incomingPostHTML(post, className = '') {
     + escapeHTML(Array.from(post.author.trim())[0] || '?') + '</span>'
     + '<div class="post-body"><div class="byline"><strong>' + escapeHTML(post.author)
     + '</strong><span class="handle">' + handle + '</span></div>'
-    + '<p class="copy">' + escapeHTML(post.body) + '</p></div></div>';
+    + foldableTextHTML(post.body, foldKey) + '</div></div>';
 }
 
 function replyRowHTML(post) {
+  const foldKey = 'reply:' + post.id;
   const isReply = post.kind === 'reply';
   const alternate = isReply ? 'quote' : 'reply';
   const handle = escapeHTML('@' + post.handle.replace(/^@+/, ''));
-  const origin = incomingPostHTML(post, isReply ? 'thread-origin' : 'quoted-origin');
+  const origin = incomingPostHTML(post, isReply ? 'thread-origin' : 'quoted-origin', foldKey + ':origin');
   const modeNote = post.mode === alternate
     ? '<p class="reply-context reply-mode-note">返し方: ' + replyLabels[alternate] + 'で返す予定</p>' : '';
 
@@ -466,18 +496,19 @@ function replyRowHTML(post) {
     + '<div class="row-fg" tabindex="0">' + (isReply ? origin : '')
     + '<div class="reply-draft">' + sampleByline()
     + (isReply ? '<p class="reply-context">返信先: ' + handle + '</p>' : '')
-    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + modeNote
+    + foldableTextHTML(post.text, foldKey + ':draft') + modeNote
     + attachmentHTML(post) + (isReply ? '' : origin) + '</div></div></div></article>';
 }
 
 function postedHTML({ post, kind = post.kind, origin = post.origin }) {
+  const foldKey = 'posted:' + post.id;
   const reaction = kind === 'reply' || kind === 'quote';
   const context = reaction && origin
     ? '<p class="reply-context">' + escapeHTML(origin.handle) + (kind === 'reply' ? ' へのリプ' : ' の投稿を引用') + '</p>'
     : '';
   return '<article class="posted">' + (reaction ? replyBadge(kind) + context : '')
-    + '<p>' + escapeHTML(post.text) + '</p>' + (reaction ? '' : postTags(post)) + attachmentHTML(post)
-    + (reaction && origin ? originHTML(origin) : '') + '</article>';
+    + foldableTextHTML(post.text, foldKey, '') + (reaction ? '' : postTags(post)) + attachmentHTML(post)
+    + (reaction && origin ? originHTML(origin, foldKey + ':origin') : '') + '</article>';
 }
 
 function length(text) {
@@ -1559,6 +1590,7 @@ function closeRow() {
 function startPointer(event) {
   dragged = false;
   if (lightbox.open || !event.isPrimary || event.button !== 0 || gesture) return;
+  if (event.target.closest('.show-more-btn')) return;
   const row = event.target.closest('.row-fg')?.closest('.row');
   if (!row) return;
   gesture = {
@@ -1914,6 +1946,21 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('button');
   const action = button?.dataset.action;
   const row = event.target.closest('.row');
+  if (button?.matches('.show-more-btn')) {
+    if (row?.inert) return;
+    if (openRow?.row === row) closeRow();
+    const { foldKey } = button.dataset;
+    const paragraph = button.previousElementSibling;
+    const text = paragraph.dataset.fullText;
+    const expanded = !expandedFolds.has(foldKey);
+    if (expanded) expandedFolds.add(foldKey);
+    else expandedFolds.delete(foldKey);
+    paragraph.textContent = expanded ? text : foldedText(text);
+    button.textContent = expanded ? '折りたたむ' : 'もっと見る';
+    button.classList.toggle('is-less', expanded);
+    button.setAttribute('aria-expanded', String(expanded));
+    return;
+  }
   const attachment = button?.closest('.attachments');
   if (!action || row !== openRow?.row) closeRow();
   if (attachment) {

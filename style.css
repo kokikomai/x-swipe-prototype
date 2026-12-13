@@ -59,6 +59,18 @@ p { margin: 0; }
 .byline { display: flex; flex-wrap: wrap; gap: 0 5px; font-size: 14px; line-height: 1.4; }
 .handle { color: var(--muted); overflow-wrap: anywhere; }
 .copy { margin-top: 3px; }
+.show-more-btn {
+  display: block;
+  min-height: 44px;
+  padding: 0 8px;
+  margin-inline-start: -8px;
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  text-align: start;
+  font-size: 14px;
+}
+.show-more-btn.is-less { color: var(--muted); }
 .quote { margin: 8px 0 0; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
 .quote .copy { font-size: 14px; }
 .reveal {
