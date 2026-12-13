@@ -44,6 +44,13 @@
     <form id="editor">
       <div class="edit-heading"><label id="edit-label" for="copy">本文を編集</label><button type="button" id="close-sheet" aria-label="閉じる">×</button></div>
       <textarea id="copy" rows="5" required></textarea>
+      <fieldset id="reply-mode" hidden disabled>
+        <legend id="reply-mode-label">返し方</legend>
+        <div class="slots" role="radiogroup" aria-labelledby="reply-mode-label">
+          <label><input type="radio" name="replyMode" value="reply" data-reply-mode="reply"><span>リプで返す</span></label>
+          <label><input type="radio" name="replyMode" value="quote" data-reply-mode="quote"><span>引用で返す</span></label>
+        </div>
+      </fieldset>
       <fieldset>
         <legend>予約時刻</legend>
         <div class="slots">

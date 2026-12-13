@@ -389,11 +389,51 @@ nav button { flex: 1 1 0; min-width: 0; padding-inline: 2px; white-space: nowrap
   line-height: 16px;
   text-align: center;
 }
-.reply-row .reveal-left { width: 234px; }
+.reply-row .reveal-left { width: 234px; padding-inline: 3px; }
+.reply-row .reveal-left button:first-child { flex: 92; }
+.reply-row .reveal-left button { flex: 62; }
 .reply-publish { background: #1d9bf0; color: #0f1419; }
 .quote-publish { background: #00ba7c; color: #0f1419; }
 .reply-edit { background: #536471; color: #fff; }
 .reply-dismiss { background: #f4212e; color: #0f1419; }
+.reply-row .row-fg { flex-direction: column; }
+.incoming-post, .reply-draft { display: flex; align-items: flex-start; gap: 10px; }
+.reply-row .avatar { flex-basis: 40px; height: 40px; }
+.reply-row .byline, .reply-row .reply-context { overflow-wrap: anywhere; }
+.avatar-c0 { background: #e4f2fc; }
+.avatar-c1 { background: #f0e9fa; }
+.avatar-c2 { background: #fce8ed; }
+.avatar-c3 { background: #e6f4ec; }
+.avatar-c4 { background: #fff0e1; }
+.avatar-c5 { background: #eef1f3; }
+.thread-origin { position: relative; }
+.thread-origin::after {
+  content: "";
+  position: absolute;
+  width: 2px;
+  top: 40px;
+  bottom: -10px;
+  left: 19px;
+  background: #cfd9de;
+}
+.quoted-origin {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid #cfd9de;
+  border-radius: 16px;
+}
+.quoted-origin .avatar { flex-basis: 20px; height: 20px; font-size: 11px; }
+.quoted-origin .copy { font-size: 14px; }
+.reply-mode-note { margin-top: 4px; }
+#reply-mode .slots {
+  display: inline-flex;
+  gap: 0;
+  margin-top: 4px;
+  padding: 2px;
+  border-radius: 24px;
+  background: var(--line);
+}
+#reply-mode .slots span { font-size: 14px; }
 .reply-origin {
   margin: 0;
   padding: 8px 10px;
@@ -413,10 +453,9 @@ nav button { flex: 1 1 0; min-width: 0; padding-inline: 2px; white-space: nowrap
 }
 .reply-kind-reply { background: #e4f2fc; color: #0869a9; }
 .reply-kind-quote { background: #dff7ee; color: #006b49; }
-.reply-context, .reply-answer-label { color: var(--muted); font-size: 12px; }
+.reply-context { color: var(--muted); font-size: 12px; }
 .reply-origin .reply-context { margin-top: 5px; }
 .posted > .reply-context { display: inline; margin-inline-start: 6px; }
-.reply-answer-label { margin-top: 9px; }
 .empty [data-action="reload-replies"] {
   margin-top: 10px;
   min-height: 44px;

@@ -63,6 +63,7 @@ const toast = document.querySelector('#toast');
 const undoButton = document.querySelector('#undo');
 const sheet = document.querySelector('#sheet');
 const editor = document.querySelector('#editor');
+const replyMode = document.querySelector('#reply-mode');
 const copy = document.querySelector('#copy');
 const categoryFilter = document.querySelector('#category-filter');
 const replyFilter = document.querySelector('#reply-filter');
@@ -392,17 +393,39 @@ function originHTML(origin, kind) {
     + '<p class="reply-context">@koki_komai の『' + escapeHTML(origin.target) + '』へ</p></blockquote>';
 }
 
+function replyActionHTML(kind, className) {
+  const label = replyLabels[kind];
+  return '<button type="button" class="' + className + '" data-action="' + kind
+    + '" aria-label="' + label + 'で返す">' + label + '</button>';
+}
+
 function replyRowHTML(post) {
+  const isReply = post.kind === 'reply';
+  const alternate = isReply ? 'quote' : 'reply';
+  const handle = escapeHTML('@' + post.handle.replace(/^@+/, ''));
+  const avatarColor = Array.from(post.handle).reduce((sum, char) => sum + char.codePointAt(0), 0) % 6;
+  const origin = '<div class="incoming-post' + (isReply ? ' thread-origin' : ' quoted-origin') + '">'
+    + '<span class="avatar avatar-c' + avatarColor + '" aria-hidden="true">'
+    + escapeHTML(Array.from(post.author.trim())[0] || '?') + '</span>'
+    + '<div class="post-body"><div class="byline"><strong>' + escapeHTML(post.author)
+    + '</strong><span class="handle">' + handle + '</span></div>'
+    + '<p class="copy">' + escapeHTML(post.body) + '</p></div></div>';
+  const modeNote = post.mode === alternate
+    ? '<p class="reply-context reply-mode-note">返し方: ' + replyLabels[alternate] + 'で返す予定</p>' : '';
+
   return '<article class="row reply-row" data-id="' + escapeHTML(post.id) + '" data-kind="' + post.kind + '">'
     + '<div class="row-bg"><div class="reveal reveal-left" inert>'
-    + '<button type="button" class="reply-publish" data-action="reply" aria-label="リプで投稿">リプ</button>'
-    + '<button type="button" class="quote-publish" data-action="quote" aria-label="引用で投稿">引用</button>'
+    + replyActionHTML(post.kind, 'reply-publish')
+    + replyActionHTML(alternate, 'quote-publish')
     + '<button type="button" class="reply-edit" data-action="edit" aria-label="返答案を編集">編集</button></div>'
     + '<div class="reveal reveal-right" inert>'
     + '<button type="button" class="reply-dismiss" data-action="dismiss" aria-label="返答案をボツにする">ボツ</button></div></div>'
-    + '<div class="row-fg" tabindex="0"><div class="post-body">' + originHTML(post, post.kind)
-    + '<p class="reply-answer-label">康樹さんの返答案</p><p class="copy">' + escapeHTML(post.text) + '</p>'
-    + attachmentHTML(post) + '</div></div></article>';
+    + '<div class="row-fg" tabindex="0">' + (isReply ? origin : '')
+    + '<div class="reply-draft"><span class="avatar" aria-hidden="true">康</span>'
+    + '<div class="post-body"><div class="byline"><strong>康樹</strong><span class="handle">@koki_komai</span></div>'
+    + (isReply ? '<p class="reply-context">返信先: ' + handle + '</p>' : '')
+    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + modeNote
+    + attachmentHTML(post) + (isReply ? '' : origin) + '</div></div></div></article>';
 }
 
 function postedHTML({ post, kind = post.kind, origin = post.origin }) {
@@ -995,6 +1018,13 @@ for (const type of ['click', 'submit', 'change', 'cancel', 'paste']) {
   }, true);
 }
 
+function updateReplyPublish(mode) {
+  editor.querySelector('button[value="reply"]').hidden = mode !== 'reply';
+  editor.querySelector('button[value="quote"]').hidden = mode !== 'quote';
+}
+
+replyMode.addEventListener('change', event => updateReplyPublish(event.target.value));
+
 document.addEventListener('click', async event => {
   if (dragged && event.detail) {
     dragged = false;
@@ -1046,8 +1076,11 @@ document.addEventListener('click', async event => {
     editing = { id: post.id, isReply };
     document.querySelector('#edit-label').textContent = isReply ? '返答案を編集' : '本文を編集';
     editor.querySelector('[value="post"]').hidden = isReply;
-    editor.querySelector('[value="reply"]').hidden = !isReply;
-    editor.querySelector('[value="quote"]').hidden = !isReply;
+    replyMode.hidden = !isReply;
+    replyMode.disabled = !isReply;
+    const mode = isReply ? post.mode ?? post.kind : '';
+    if (isReply) editor.elements.replyMode.value = mode;
+    updateReplyPublish(mode);
     editor.querySelector('[value="save"]').textContent = isReply ? '下書き保存' : '保存';
     copy.value = post.text;
     copy.setCustomValidity('');
@@ -1097,11 +1130,12 @@ editor.addEventListener('submit', async event => {
     return;
   }
   const after = { ...before, text, slot: editor.elements.slot.value, images: draft.images };
+  const action = event.submitter?.value;
+  const publish = isReply ? action === 'reply' || action === 'quote' : action === 'post';
+  if (isReply && !publish) after.mode = editor.elements.replyMode.value;
   const editCount = state.edits.length;
   if (!isReply) recordEdit(before.text, after.text, after.theme);
   list[index] = after;
-  const action = event.submitter?.value;
-  const publish = isReply ? action === 'reply' || action === 'quote' : action === 'post';
   const row = [...main.querySelectorAll('.row')].find(item => item.dataset.id === after.id);
   savingPost = true;
   let saved;
