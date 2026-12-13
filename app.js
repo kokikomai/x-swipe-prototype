@@ -970,6 +970,318 @@ main.addEventListener('click', event => {
   }
 });
 
+window.__research ??= {};
+const researchStorage = 'xswipe_research_v1';
+const initialResearchFeed = window.ROJIN_FEED ?? { updatedAt: '', sourceName: '', items: [] };
+const researchPeriods = ['1日', '3日', '1週間'];
+const researchNumber = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 1 });
+const researchDate = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const researchFilters = { category: '', period: '', keyword: '' };
+let researchFeed = initialResearchFeed;
+try {
+  const stored = localStorage.getItem(researchStorage);
+  if (stored !== null) researchFeed = normalizeResearchImport(JSON.parse(stored));
+} catch { /* Show the bundled feed if browser data cannot be read. */ }
+
+function researchURL(value) {
+  if (!/^https?:\/\//i.test(value)) return '';
+  try {
+    return new URL(value).hostname ? value : '';
+  } catch {
+    return '';
+  }
+}
+
+function normalizeResearchImport(input) {
+  const items = Array.isArray(input) ? input : input?.items;
+  if (!Array.isArray(items)) throw new Error('Invalid feed');
+  const asText = value => {
+    if (value != null && !['string', 'number', 'boolean'].includes(typeof value)) throw new Error('Invalid field');
+    return String(value ?? '').trim();
+  };
+  const ids = new Set();
+  const normalized = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Invalid item');
+    const id = asText(item.id);
+    const summaryJa = asText(item.summaryJa);
+    if (!id || !summaryJa) throw new Error('Missing item fields');
+    if (ids.has(id)) continue;
+    ids.add(id);
+    const handle = asText(item.handle).replace(/^@+/, '');
+    const impressions = Number(asText(item.impressions));
+    normalized.push({
+      id, summaryJa,
+      category: asText(item.category),
+      period: asText(item.period),
+      handle: handle ? '@' + handle : '',
+      impressions: Number.isFinite(impressions) ? Math.max(0, Math.trunc(impressions)) : 0,
+      url: researchURL(asText(item.url)),
+      fetchedAt: asText(item.fetchedAt),
+    });
+  }
+  return { updatedAt: asText(input.updatedAt), sourceName: asText(input.sourceName), items: normalized };
+}
+
+function parseResearchImport(value, isJson) {
+  const text = value.trim();
+  if (!text) throw new Error('Empty import');
+  if (isJson || /^[{\[]/.test(text)) return normalizeResearchImport(JSON.parse(text));
+  const items = text.split(/\r?\n/).filter(line => line.trim()).map((line, index) => {
+    const url = line.match(/https:\/\/[^\s]+/i)?.[0] ?? '';
+    const withoutUrl = url ? line.replace(url, '') : line;
+    const handleMatch = withoutUrl.match(/(^|[^\w@])(@[a-z\d_]+)/i);
+    const handle = handleMatch?.[2] ?? '';
+    const summaryJa = handleMatch ? withoutUrl.replace(handleMatch[0], handleMatch[1]) : withoutUrl;
+    return { id: 'import-' + (index + 1), category: '取り込み', handle, summaryJa, url };
+  });
+  return normalizeResearchImport(items);
+}
+
+function buildResearchTemplate(item, rules) {
+  const summary = item.summaryJa.replace(/\s+/g, ' ').trim();
+  const guides = {
+    polite: '私自身の体験を振り返ります。［ここに自分の体験を一言］\nこの話について、私はこう考えます。［自分の意見と、その理由を一言］',
+    casual: '自分のときはどうだったかな。［ここに自分の体験を一言］\n自分はこう思う。［自分の意見と、その理由を一言］',
+    memo: '体験：［自分の例を一言］\n意見：［感じたことと理由］\n次に試すこと：［具体的な行動を一つ］',
+  };
+  const guide = guides[rules?.style?.mode] ?? '［ここに自分の体験を一言。どんな場面で、何が起きたか］\n自分の意見：［どう受け止めたか、そう考える理由も一言］';
+  const topic = [...summary];
+  const limit = 140 - length(guide) - 4;
+  const lines = topic.length > limit ? topic.slice(0, limit - 1).join('') + '…' : summary;
+  let draft = '「' + lines + '」\n\n' + guide;
+  const words = rules?.ngWords?.enabled ? rules.ngWords.words.filter(word => word.trim()) : [];
+  // Removing one word can join adjacent text into another blocked word.
+  let previous;
+  do {
+    previous = draft;
+    for (const word of words) draft = draft.replaceAll(word, '');
+  } while (previous !== draft);
+  return draft.trim();
+}
+
+function createPostFromResearch(item) {
+  // TODO: コンポーザー起動（STEP2）。
+  window.__research?.onCreate?.(item);
+}
+
+async function addResearchCandidate(item) {
+  const text = buildResearchTemplate(item, state.rules);
+  if (!text) return showToast('投稿ルールに合う下書きを作れませんでした');
+  const category = categories.includes(item.category) && themeCategories.includes(item.category)
+    ? item.category : themeCategories[0];
+  const { id, url, handle, summaryJa } = item;
+  const post = {
+    id: 'research-' + (crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')),
+    theme: themeCategories.indexOf(category),
+    category, text, images: [],
+    origin: { type: 'research', id, url, handle, summaryJa, sourceName: researchFeed.sourceName },
+  };
+  savingPost = true;
+  state.candidates.unshift(post);
+  try {
+    if (await save()) showToast('候補に追加しました');
+    else state.candidates.shift();
+  } finally { savingPost = false; }
+}
+
+function researchElement(tag, className, value) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (value !== undefined) element.textContent = value;
+  return element;
+}
+
+function researchButton(label, className) {
+  const button = researchElement('button', className, label);
+  button.type = 'button';
+  return button;
+}
+
+function formatResearchImpressions(impressions) {
+  if (impressions >= 100000000) return researchNumber.format(impressions / 100000000) + '億';
+  if (impressions >= 10000) return researchNumber.format(impressions / 10000) + '万';
+  return researchNumber.format(impressions);
+}
+
+function researchCard(item) {
+  const card = researchElement('article', 'research-card');
+  const meta = researchElement('div', 'research-meta');
+  for (const label of [item.category, item.period].filter(Boolean)) {
+    meta.append(researchElement('span', 'research-chip', label));
+  }
+  meta.append(researchElement('span', 'research-impressions', formatResearchImpressions(item.impressions) + ' 閲覧'));
+  card.append(meta);
+  if (item.handle) card.append(researchElement('p', 'research-handle', item.handle));
+  card.append(researchElement('p', 'research-summary', item.summaryJa));
+  const url = researchURL(item.url);
+  if (url) {
+    const link = researchElement('a', 'research-link', '元の投稿を見る');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    card.append(link);
+  }
+  const actions = researchElement('div', 'research-actions');
+  const create = researchButton('このネタでポストを作る', 'research-create publish');
+  create.dataset.itemId = item.id;
+  create.addEventListener('click', () => createPostFromResearch(item));
+  const add = researchButton('候補に追加', 'research-secondary');
+  add.addEventListener('click', () => addResearchCandidate(item));
+  actions.append(create, add);
+  card.append(actions);
+  return card;
+}
+
+function renderResearch() {
+  main.innerHTML = `<section class="research" aria-label="外部リサーチ連携">
+    <div class="research-controls">
+      <div class="research-heading">
+        <div><h2 id="research-source"></h2><p id="research-updated" hidden></p></div>
+        <button type="button" id="research-open-import" class="research-secondary"
+          aria-expanded="false" aria-controls="research-import">データを取り込む</button>
+      </div>
+      <form id="research-import" class="research-import" hidden>
+        <p>書き出したデータ（ファイル）や、コピーした文章を取り込めます。文章は1行に1ネタずつ書いてください。</p>
+        <label>ファイルを選ぶ <input type="file" name="file" accept=".json,.txt"></label>
+        <label>コピーした文章 <textarea name="text" rows="4"></textarea></label>
+        <div class="research-actions">
+          <button type="submit" class="publish">取り込む</button>
+          <button type="button" id="research-reset" class="research-secondary">最初のデータに戻す</button>
+        </div>
+        <p id="research-import-error" role="alert"></p>
+      </form>
+      <input type="search" id="research-search" aria-label="リサーチをキーワードで検索" placeholder="キーワードで検索">
+      <div id="research-categories" class="research-filters" role="group" aria-label="カテゴリー"></div>
+      <div id="research-periods" class="research-filters" role="group" aria-label="期間"></div>
+      <p id="research-count" role="status"></p>
+    </div>
+    <div id="research-results"></div>
+  </section>`;
+  const source = main.querySelector('#research-source');
+  const updated = main.querySelector('#research-updated');
+  const panel = main.querySelector('#research-import');
+  const importButton = main.querySelector('#research-open-import');
+  const importError = main.querySelector('#research-import-error');
+  const search = main.querySelector('#research-search');
+  const results = main.querySelector('#research-results');
+  const count = main.querySelector('#research-count');
+
+  function toggleImport(open) {
+    panel.hidden = !open;
+    importButton.setAttribute('aria-expanded', open);
+    (open ? panel.elements.file : importButton).focus();
+  }
+
+  function updateResults() {
+    const { category, period, keyword } = researchFilters;
+    const query = keyword.trim().toLowerCase();
+    const items = researchFeed.items.filter(item =>
+      (!category || category === item.category) && (!period || period === item.period)
+      && [item.summaryJa, item.handle, item.category].some(value => value.toLowerCase().includes(query)))
+      .sort((a, b) => b.impressions - a.impressions);
+    count.textContent = items.length + '件';
+    const cards = document.createDocumentFragment();
+    for (const item of items) cards.append(researchCard(item));
+    results.replaceChildren(cards);
+    if (items.length) return;
+    const empty = researchElement('div', 'empty research-empty');
+    if (researchFeed.items.length) {
+      empty.textContent = '条件に合うリサーチデータがありません';
+    } else {
+      const button = researchButton('データを取り込む', 'research-secondary');
+      button.addEventListener('click', () => toggleImport(true));
+      empty.append(researchElement('p', '', 'まだリサーチデータがありません。データを取り込むと、ここからポストを作れます'), button);
+    }
+    results.append(empty);
+  }
+
+  function renderFilters(container, field, values) {
+    const buttons = ['', ...values].map(value => {
+      const button = researchButton(value || 'すべて');
+      button.setAttribute('aria-pressed', researchFilters[field] === value);
+      button.addEventListener('click', () => {
+        researchFilters[field] = value;
+        for (const sibling of container.children) sibling.setAttribute('aria-pressed', sibling === button);
+        updateResults();
+      });
+      return button;
+    });
+    container.replaceChildren(...buttons);
+  }
+
+  function updateFeed() {
+    source.textContent = researchFeed.sourceName || '外部リサーチ';
+    const date = new Date(researchFeed.updatedAt);
+    updated.hidden = Number.isNaN(date.getTime());
+    updated.textContent = updated.hidden ? '' : researchDate.format(date) + ' 更新';
+    const values = field => [...new Set(researchFeed.items.map(item => item[field]).filter(Boolean))];
+    const periods = values('period');
+    const orderedPeriods = researchPeriods.filter(period => periods.includes(period))
+      .concat(periods.filter(period => !researchPeriods.includes(period)));
+    renderFilters(main.querySelector('#research-categories'), 'category', values('category'));
+    renderFilters(main.querySelector('#research-periods'), 'period', orderedPeriods);
+    search.value = researchFilters.keyword;
+    updateResults();
+  }
+
+  function replaceFeed(feed) {
+    researchFeed = feed;
+    Object.assign(researchFilters, { category: '', period: '', keyword: '' });
+    panel.reset();
+    importError.textContent = '';
+    toggleImport(false);
+    updateFeed();
+  }
+
+  importButton.addEventListener('click', () => toggleImport(panel.hidden));
+  search.addEventListener('input', () => {
+    researchFilters.keyword = search.value;
+    updateResults();
+  });
+  panel.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = panel.querySelector('[type="submit"]');
+    if (submit.disabled) return;
+    const file = panel.elements.file.files[0];
+    const pasted = panel.elements.text.value.trim();
+    submit.disabled = true;
+    importError.textContent = '';
+    try {
+      let feed;
+      try {
+        if (!pasted && file && !/\.(json|txt)$/i.test(file.name)) throw new Error('Invalid file');
+        feed = parseResearchImport(pasted || (file ? await file.text() : ''),
+          !pasted && Boolean(file && /\.json$/i.test(file.name)));
+      } catch {
+        importError.textContent = 'データを読み込めませんでした。ファイルや貼り付けた文章の内容を確認してください。';
+        return;
+      }
+      if (!panel.isConnected) return;
+      try {
+        localStorage.setItem(researchStorage, JSON.stringify(feed));
+      } catch {
+        importError.textContent = 'この端末にリサーチデータを保存できませんでした。';
+        return;
+      }
+      replaceFeed(feed);
+    } finally { submit.disabled = false; }
+  });
+  main.querySelector('#research-reset').addEventListener('click', () => {
+    if (panel.querySelector('[type="submit"]').disabled) return;
+    try {
+      localStorage.removeItem(researchStorage);
+    } catch {
+      importError.textContent = '最初のデータに戻せませんでした。';
+      return;
+    }
+    replaceFeed(initialResearchFeed);
+  });
+  updateFeed();
+}
+
 function render() {
   closeRow();
   let visiblePosts = [];
@@ -995,6 +1307,8 @@ function render() {
       ? '<p class="empty">この種類の未処理の反応はありません</p>'
       : '<div class="empty"><p>届いた反応はすべて処理しました</p>'
         + '<button type="button" class="publish" data-action="reload-replies">新しい届いた反応を読み込む</button></div>');
+  } else if (tab === 'research') {
+    renderResearch();
   } else if (tab === 'posted') {
     const posts = state.posted.filter(entry => entry.at <= Date.now()).slice().reverse();
     visiblePosts = posts.map(({ post }) => post);
