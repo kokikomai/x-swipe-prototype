@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script defer src="./brain-data.js"></script>
@@ -42,43 +42,27 @@
           <label><input type="radio" name="slot" value="20:30"><span>20:30</span></label>
         </div>
       </fieldset>
-      <fieldset>
-        <legend>カテゴリー</legend>
-        <div id="category-options" class="slots category-options"></div>
-      </fieldset>
-      <fieldset>
+      <fieldset class="image-editor">
         <legend>画像</legend>
-        <div class="slots">
-          <label><input type="radio" name="mediaType" value="" checked><span>なし</span></label>
-          <label><input type="radio" name="mediaType" value="diagram"><span>図解</span></label>
-          <label><input type="radio" name="mediaType" value="slides"><span>スライド</span></label>
-          <label><input type="radio" name="mediaType" value="illustration"><span>イラスト</span></label>
-        </div>
-        <div id="media-options" hidden>
-          <label for="media-prompt">ひとこと指示</label>
-          <input id="media-prompt" type="text" maxlength="60" placeholder="例：3つのポイントで／数字を大きく">
-          <div class="media-controls">
-            <button type="button" id="new-pattern">別パターンを作る</button>
-            <span id="pattern-number" aria-live="polite"></span>
+        <div class="image-count" id="image-count"></div>
+        <div id="image-list"></div>
+        <button type="button" class="edit" id="choose-images">写真・画像を選ぶ</button>
+        <input type="file" id="image-file" accept="image/*" multiple hidden>
+        <p class="image-hint">画像をコピーしてあるときは、そのまま貼り付けできます</p>
+        <section class="ai-editor">
+          <h2>AIに画像を作ってもらう</h2>
+          <label for="ai-prompt">どんな画像にしたいか、ふつうに文章で指示してください</label>
+          <textarea id="ai-prompt" rows="3" maxlength="500" placeholder="例：この投稿の要点を白背景・青アクセントの図解1枚にまとめて"></textarea>
+          <div class="image-controls" id="ai-examples"></div>
+          <div class="image-controls">
+            <button type="button" class="publish" id="ai-generate">AIで画像を生成</button>
+            <button type="button" class="edit" id="ai-copy-prompt">指示文をコピー</button>
           </div>
-          <div id="media-tastes" class="slots" role="group" aria-label="イラストのテイスト" hidden>
-            <label><input type="radio" name="taste" value="0"><span>クリーン</span></label>
-            <label><input type="radio" name="taste" value="1"><span>ポップ</span></label>
-            <label><input type="radio" name="taste" value="2"><span>ダーク</span></label>
-          </div>
-          <div id="media-preview" class="media-frame"></div>
-          <div id="media-thumbnails"></div>
-          <div class="media-controls">
-            <div id="preview-pages" class="media-controls" hidden>
-              <button type="button" data-step="-1" aria-label="前のスライド">←</button>
-              <span aria-live="polite"></span>
-              <button type="button" data-step="1" aria-label="次のスライド">→</button>
-            </div>
-            <button type="button" id="save-png">PNG保存</button>
-            <button type="button" id="save-all-png" hidden>全部保存</button>
-          </div>
-        </div>
+          <textarea id="ai-copy-fallback" aria-label="コピーする指示文" rows="5" readonly hidden></textarea>
+          <details id="ai-settings-edit" class="ai-settings"></details>
+        </section>
       </fieldset>
+      <p id="image-notice" role="status" hidden></p>
       <div class="edit-actions">
         <button type="submit" class="publish" value="post">保存して投稿</button>
         <button type="submit" class="edit" value="save">保存</button>
@@ -88,16 +72,33 @@
   <dialog id="lightbox" aria-label="添付画像の拡大表示">
     <div class="lightbox-panel">
       <button type="button" id="close-lightbox" aria-label="閉じる">×</button>
-      <div id="lightbox-image" class="media-frame"></div>
-      <div class="media-controls">
-        <div id="lightbox-pages" class="media-controls" hidden>
-          <button type="button" data-step="-1" aria-label="前のスライド">←</button>
+      <div id="lightbox-image"></div>
+      <div class="image-controls">
+        <div id="lightbox-pages" class="image-controls" hidden>
+          <button type="button" data-step="-1" aria-label="前の画像">←</button>
           <span aria-live="polite"></span>
-          <button type="button" data-step="1" aria-label="次のスライド">→</button>
+          <button type="button" data-step="1" aria-label="次の画像">→</button>
         </div>
-        <button type="button" id="lightbox-save">PNG保存</button>
+        <a id="lightbox-save" download>保存</a>
       </div>
     </div>
   </dialog>
+  <template id="ai-settings-template">
+    <summary>AI画像生成の接続設定</summary>
+    <fieldset>
+      <legend>サービス</legend>
+      <div class="slots">
+        <label><input type="radio" name="ai-provider" value="openai"><span>OpenAI</span></label>
+        <label><input type="radio" name="ai-provider" value="gemini"><span>Gemini</span></label>
+      </div>
+    </fieldset>
+    <label>接続キー <input type="password" autocomplete="off" class="ai-key"></label>
+    <p class="image-hint">キーはこの端末のブラウザの中にだけ保存され、公開ページやサーバーには送られません（画像を作るときにOpenAI/Googleへ直接送ります）。</p>
+    <p class="ai-key-status" role="status"></p>
+    <div class="image-controls">
+      <button type="button" class="edit" data-key-action="save">保存</button>
+      <button type="button" class="edit" data-key-action="delete">削除</button>
+    </div>
+  </template>
 </body>
 </html>
