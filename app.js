@@ -24,7 +24,13 @@ const categories = ['AI活用', '経営', '営業', '投資', '日常'];
 const key = 'xswipe_v2';
 const MAX_IMAGES = 20;
 const slotTime = /^([01]?\d|2[0-3]):[0-5]\d$/;
-const styleModes = ['auto', 'polite', 'casual', 'memo', 'mix'];
+const styleModes = {
+  auto: 'おまかせ（学習から）',
+  polite: 'です・ます',
+  casual: 'くだけた話し言葉',
+  memo: 'メモ風',
+  mix: 'まぜる',
+};
 // The Node server (server.js on port 3200) is the only host with /api/state.
 // On static hosts (GitHub Pages etc.) skip /api calls and use localStorage only.
 const useServer = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '3200';
@@ -172,11 +178,11 @@ function normalizeRules(rules) {
     checks: checks && typeof checks === 'object' && !Array.isArray(checks)
       ? Object.fromEntries(Object.entries(checks).filter(([, enabled]) => typeof enabled === 'boolean')) : {},
     style: {
-      mode: styleModes.includes(style?.mode) ? style.mode : 'auto',
+      mode: Object.hasOwn(styleModes, style?.mode) ? style.mode : 'auto',
       note: typeof style?.note === 'string' ? [...style.note].slice(0, 200).join('') : '',
     },
     slots: Array.isArray(slots) ? [...new Set(slots.filter(slot => typeof slot === 'string'
-      && slotTime.test(slot)))].slice(0, 12) : [],
+      && slotTime.test(slot)).map(slot => slot.padStart(5, '0')))].sort().slice(0, 12) : [],
   };
 }
 
@@ -529,6 +535,210 @@ function learning() {
   };
 }
 
+function myRulesHTML() {
+  const checks = Object.entries(window.POST_CHECK_LABELS).map(([key, label]) =>
+    '<label class="my-rules-check"><input type="checkbox" data-rule-check="' + key + '"> ' + label + '</label>');
+  const styles = Object.entries(styleModes).map(([mode, label]) =>
+    '<option value="' + mode + '">' + label + '</option>');
+  return `<section class="my-rules" aria-labelledby="my-rules-heading">
+    <h2 id="my-rules-heading">自分の投稿ルール</h2>
+    <p class="my-rules-note">いつでも編集・ON/OFFできます。編集画面のチェックや予約時刻の候補に使われます</p>
+    <div class="my-rules-group">
+      <div class="my-rules-row">
+        <h3>使わない言葉 <small id="rule-word-count" role="status"></small></h3>
+        <label class="brain-switch"><input id="rule-words-enabled" type="checkbox" role="switch" aria-label="使わない言葉のチェック"><span aria-hidden="true"></span></label>
+      </div>
+      <div class="my-rules-chips" id="rule-word-chips"></div>
+      <form id="rule-word-form" class="my-rules-form">
+        <textarea name="words" rows="2" aria-label="追加する言葉" placeholder="カンマ・読点・改行で区切って入力" required></textarea>
+        <button type="submit" class="edit">追加</button>
+      </form>
+    </div>
+    <div class="my-rules-group">
+      <h3>チェック項目</h3>
+      ${checks.join('')}
+    </div>
+    <div class="my-rules-group">
+      <h3><label for="rule-style-mode">文体</label></h3>
+      <select id="rule-style-mode">${styles.join('')}</select>
+      <label for="rule-style-note">文体のメモ（200字まで）</label>
+      <textarea id="rule-style-note" rows="2"></textarea>
+    </div>
+    <div class="my-rules-group">
+      <h3>よく使う予約時刻</h3>
+      <div class="my-rules-chips" id="rule-slot-chips"></div>
+      <form id="rule-slot-form" class="my-rules-form">
+        <input type="time" name="time" aria-label="予約時刻" required>
+        <button type="submit" class="edit">追加</button>
+        <button type="button" class="edit" data-cancel-slot hidden>取消</button>
+      </form>
+    </div>
+    <div class="my-rules-group">
+      <h3>自分の投稿から学ぶ</h3>
+      <div id="rule-time-suggestions"></div>
+    </div>
+    <button type="button" class="edit" data-reset-rules>サンプルの初期値に戻す</button>
+  </section>`;
+}
+
+function popularPostingHours(posted) {
+  const counts = new Map();
+  for (const { at } of posted) {
+    if (!Number.isFinite(at)) continue;
+    const hour = new Date(at).getHours();
+    if (!Number.isNaN(hour)) counts.set(hour, (counts.get(hour) || 0) + 1);
+  }
+  return [...counts].sort(([a, countA], [b, countB]) => countB - countA || a - b)
+    .slice(0, 3).map(([hour, count]) => [String(hour).padStart(2, '0') + ':00', count]);
+}
+
+function renderMyRules(panel) {
+  const { ngWords, checks, style, slots } = state.rules;
+  panel.querySelector('#rule-words-enabled').checked = ngWords.enabled;
+  panel.querySelector('#rule-word-count').textContent = ngWords.words.length + '件';
+  panel.querySelector('#rule-word-chips').innerHTML = ngWords.words.map(word =>
+    '<span class="my-rules-chip"><span>' + escapeHTML(word) + '</span>'
+    + '<button type="button" data-remove-word="' + escapeHTML(word)
+    + '" aria-label="' + escapeHTML(word) + 'を削除">×</button></span>').join('');
+  for (const input of panel.querySelectorAll('[data-rule-check]')) {
+    input.checked = checks[input.dataset.ruleCheck] === true;
+  }
+  panel.querySelector('#rule-style-mode').value = style.mode;
+  panel.querySelector('#rule-style-note').value = style.note;
+  panel.querySelector('#rule-slot-chips').innerHTML = slots.map(slot =>
+    '<span class="my-rules-chip"><button type="button" data-edit-slot="' + slot
+    + '" aria-label="' + slot + 'を変更">' + slot + '</button><button type="button" data-remove-slot="' + slot
+    + '" aria-label="' + slot + 'を削除">×</button></span>').join('');
+  const hours = popularPostingHours(state.posted);
+  panel.querySelector('#rule-time-suggestions').innerHTML = hours.length
+    ? '<p class="my-rules-note">よく投稿・予約している時間帯</p>' + hours.map(([time, count]) =>
+      '<div class="my-rules-row"><span>' + time + 'ごろ ' + count + '回</span>'
+      + (slots.includes(time) ? '' : '<button type="button" class="edit" data-add-slot="'
+        + time + '" aria-label="' + time + 'を予約時刻に追加">予約時刻に追加</button>') + '</div>').join('')
+    : '<p class="my-rules-note">投稿すると、よく使う時間帯がここに出ます</p>';
+}
+
+function saveMyRules(panel) {
+  const saved = save();
+  if (panel) {
+    const scroll = window.scrollY;
+    renderMyRules(panel);
+    window.scrollTo(0, scroll);
+  }
+  if (sheet.open) {
+    renderSlots(slotOptions.querySelector(':checked')?.value || '');
+    pendingPublish = null;
+    renderPostCheck(editing?.origin);
+  }
+  return saved;
+}
+
+function setSlotEditor(form, slot = '') {
+  form.dataset.previousSlot = slot;
+  form.elements.time.value = slot;
+  form.querySelector('[type="submit"]').textContent = slot ? '変更' : '追加';
+  form.querySelector('[data-cancel-slot]').hidden = !slot;
+}
+
+function updateRuleSlot(slot, previous = '') {
+  const slots = state.rules.slots;
+  if (!slotTime.test(slot) || slots.includes(slot)) return false;
+  if (!previous && slots.length >= 12) {
+    showToast('予約時刻は12件まで登録できます');
+    return false;
+  }
+  state.rules.slots = [...slots.filter(time => time !== previous), slot].sort();
+  return true;
+}
+
+main.addEventListener('submit', event => {
+  const form = event.target;
+  const panel = form.closest('.my-rules');
+  if (!panel) return;
+  event.preventDefault();
+  if (form.id === 'rule-word-form') {
+    const words = state.rules.ngWords.words;
+    const added = form.elements.words.value.split(/[,、，\r\n]/)
+      .map(word => word.trim()).filter(word => length(word) >= 1 && length(word) <= 30);
+    state.rules.ngWords.words = [...new Set([...words, ...added])].slice(0, 200);
+    form.reset();
+  } else {
+    const value = form.elements.time.value;
+    const previous = form.dataset.previousSlot;
+    if (value !== previous && !updateRuleSlot(value, previous)) return;
+    setSlotEditor(form);
+  }
+  saveMyRules(panel);
+});
+
+main.addEventListener('change', event => {
+  const input = event.target;
+  const panel = input.closest('.my-rules');
+  if (!panel) return;
+  const { ngWords, checks, style } = state.rules;
+  if (input.id === 'rule-words-enabled') ngWords.enabled = input.checked;
+  else if (input.dataset.ruleCheck) checks[input.dataset.ruleCheck] = input.checked;
+  else if (input.id === 'rule-style-mode') style.mode = input.value;
+  else if (input.id === 'rule-style-note') {
+    style.note = [...input.value].slice(0, 200).join('');
+    input.value = style.note;
+  } else return;
+  saveMyRules();
+});
+
+main.addEventListener('input', event => {
+  if (event.target.id !== 'rule-style-note') return;
+  const note = [...event.target.value];
+  if (note.length > 200) event.target.value = note.slice(0, 200).join('');
+});
+
+main.addEventListener('click', event => {
+  const button = event.target.closest('.my-rules button[type="button"]');
+  if (!button) return;
+  const panel = button.closest('.my-rules');
+  const form = panel.querySelector('#rule-slot-form');
+  const { removeWord, editSlot, removeSlot, addSlot, resetRules } = button.dataset;
+  if (editSlot) {
+    setSlotEditor(form, editSlot);
+    form.elements.time.focus({ preventScroll: true });
+    return;
+  }
+  if (button.hasAttribute('data-cancel-slot')) {
+    setSlotEditor(form);
+    form.elements.time.focus({ preventScroll: true });
+    return;
+  }
+  if (removeWord !== undefined) {
+    state.rules.ngWords.words = state.rules.ngWords.words.filter(word => word !== removeWord);
+  } else if (removeSlot) {
+    state.rules.slots = state.rules.slots.filter(slot => slot !== removeSlot);
+    if (form.dataset.previousSlot === removeSlot) setSlotEditor(form);
+  } else if (addSlot) {
+    if (!updateRuleSlot(addSlot)) return;
+  } else if (resetRules !== undefined) {
+    const previous = state.rules;
+    state.rules = normalizeRules(undefined);
+    const resetSnapshot = JSON.stringify(state.rules);
+    panel.querySelector('#rule-word-form').reset();
+    setSlotEditor(form);
+    saveMyRules(panel);
+    showToast('初期値に戻しました', '取り消す', () => {
+      if (JSON.stringify(state.rules) !== resetSnapshot) {
+        showToast('初期値に戻した後に変更したルールを保存しています');
+        return;
+      }
+      state.rules = previous;
+      const currentPanel = main.querySelector('.my-rules');
+      if (currentPanel) setSlotEditor(currentPanel.querySelector('#rule-slot-form'));
+      return saveMyRules(currentPanel);
+    });
+    return;
+  }
+  saveMyRules(panel);
+  if (removeWord !== undefined) panel.querySelector('#rule-word-form textarea').focus({ preventScroll: true });
+  if (removeSlot || addSlot) form.elements.time.focus({ preventScroll: true });
+});
+
 function brainEnabled(group, item) {
   return state.brain[group][item.id] ?? item.enabled;
 }
@@ -796,9 +1006,11 @@ function render() {
       ? 'よく採用しているのは「' + favorites.join('」「') + '」です。'
       : '投稿すると、よく採用するカテゴリーがここに表示されます。';
     main.innerHTML = '<section class="learn">' + summary + '<p>' + adoption + '</p>'
-      + '<button type="button" class="publish" data-action="generate">学習を反映して新しい案を3本つくる</button></section>' + brainHTML()
+      + '<button type="button" class="publish" data-action="generate">学習を反映して新しい案を3本つくる</button></section>' + myRulesHTML() + brainHTML()
       + '<details class="ai-settings learn-ai-settings" id="ai-settings"></details>';
   }
+  const rulesPanel = main.querySelector('.my-rules');
+  if (rulesPanel) renderMyRules(rulesPanel);
   renderAttachments(visiblePosts);
   const settings = main.querySelector('#ai-settings');
   if (settings) mountAISettings(settings);
@@ -814,11 +1026,12 @@ function switchTab(next) {
   window.scrollTo(0, 0);
 }
 
-function generateTexts(template, ending, target) {
+function generateTexts(template, ending, target, tone = 'auto') {
   const [plain, polite, detail] = template;
   const first = ['です', 'でした', 'ます', 'ました'].includes(ending) ? polite : plain;
   const last = Object.hasOwn(completions, ending) ? completions[ending] : '';
-  const expanded = first + '\n\n' + detail + '。';
+  const expanded = first + '\n\n' + (tone === 'polite'
+    ? '「' + detail + '」と考えています。' : detail + '。');
   const options = last ? [first + '\n\n' + last, expanded + '\n\n' + last] : [first, expanded];
   return options.sort((a, b) => Math.abs(length(a) - target) - Math.abs(length(b) - target));
 }
@@ -832,29 +1045,36 @@ function generate() {
   const topics = [...new Set([...rules.themes.filter(theme => themes.includes(theme)), ...rotated])];
   topics.sort((a, b) => rules.adopted.get(themeCategories[b]) - rules.adopted.get(themeCategories[a]));
   const target = rules.average || 65;
-  const ending = rules.endings[0];
+  const mode = state.rules.style.mode;
   const posts = [];
-  const alternatives = [];
+  const usedThemes = new Set();
+  const usedCategories = new Set();
   const seenTexts = new Set();
-  const categories = new Set(topics.map(theme => themeCategories[theme]));
-  for (const category of categories) {
-    const options = [];
-    for (const theme of topics.filter(theme => themeCategories[theme] === category)) {
+  while (posts.length < 3) {
+    const tone = mode === 'mix' ? (posts.length % 2 ? 'casual' : 'polite') : mode;
+    const ending = tone === 'polite' ? 'です' : tone === 'auto' ? rules.endings[0] : 'だ';
+    const orderedTopics = [...topics].sort((a, b) =>
+      Number(usedCategories.has(themeCategories[a])) - Number(usedCategories.has(themeCategories[b]))
+      || Number(usedThemes.has(a)) - Number(usedThemes.has(b)));
+    let next;
+    for (const theme of orderedTopics) {
       const variants = templates[theme];
       const start = (generation + posts.length) % variants.length;
       for (const template of [...variants.slice(start), ...variants.slice(0, start)]) {
-        for (const text of generateTexts(template, ending, target)) {
-          if (seenTexts.has(text) || window.checkPost(text, state.rules).errors.length) continue;
-          seenTexts.add(text);
-          options.push({ theme, text, category });
-        }
+        const text = generateTexts(template, ending, target, tone).find(text =>
+          !seenTexts.has(text) && !window.checkPost(text, state.rules).errors.length);
+        if (!text) continue;
+        next = { theme, text, category: themeCategories[theme] };
+        break;
       }
+      if (next) break;
     }
-    if (options.length) posts.push(options.shift());
-    if (posts.length === 3) break;
-    alternatives.push(...options);
+    if (!next) break;
+    posts.push(next);
+    usedThemes.add(next.theme);
+    usedCategories.add(next.category);
+    seenTexts.add(next.text);
   }
-  posts.push(...alternatives.slice(0, 3 - posts.length));
   if (!posts.length) {
     showToast('投稿ルールに合う案が見つかりませんでした');
     return;
@@ -977,13 +1197,10 @@ function showToast(message, label, action) {
 }
 
 function renderSlots(selected) {
-  const minutes = time => {
-    const [hour, minute] = time.split(':').map(Number);
-    return hour * 60 + minute;
-  };
-  const slots = [...state.rules.slots].sort((a, b) => minutes(a) - minutes(b));
-  const options = [['', '今すぐ'], ...slots.map(slot => [slot, slot])];
-  if (selected && !slots.includes(selected)) options.push([selected, selected + '（前の予約）']);
+  const { slots } = state.rules;
+  const matching = selected?.padStart(5, '0');
+  const options = [['', '今すぐ'], ...slots.map(slot => [slot === matching ? selected : slot, slot])];
+  if (selected && !slots.includes(matching)) options.push([selected, selected + '（前の予約）']);
   slotOptions.replaceChildren(...options.map(([value, label]) => {
     const option = document.createElement('label');
     const radio = document.createElement('input');
