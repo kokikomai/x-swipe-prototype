@@ -45,11 +45,58 @@
         <legend>カテゴリー</legend>
         <div id="category-options" class="slots category-options"></div>
       </fieldset>
+      <fieldset>
+        <legend>画像</legend>
+        <div class="slots">
+          <label><input type="radio" name="mediaType" value="" checked><span>なし</span></label>
+          <label><input type="radio" name="mediaType" value="diagram"><span>図解</span></label>
+          <label><input type="radio" name="mediaType" value="slides"><span>スライド</span></label>
+          <label><input type="radio" name="mediaType" value="illustration"><span>イラスト</span></label>
+        </div>
+        <div id="media-options" hidden>
+          <label for="media-prompt">ひとこと指示</label>
+          <input id="media-prompt" type="text" maxlength="60" placeholder="例：3つのポイントで／数字を大きく">
+          <div class="media-controls">
+            <button type="button" id="new-pattern">別パターンを作る</button>
+            <span id="pattern-number" aria-live="polite"></span>
+          </div>
+          <div id="media-tastes" class="slots" role="group" aria-label="イラストのテイスト" hidden>
+            <label><input type="radio" name="taste" value="0"><span>クリーン</span></label>
+            <label><input type="radio" name="taste" value="1"><span>ポップ</span></label>
+            <label><input type="radio" name="taste" value="2"><span>ダーク</span></label>
+          </div>
+          <div id="media-preview" class="media-frame"></div>
+          <div id="media-thumbnails"></div>
+          <div class="media-controls">
+            <div id="preview-pages" class="media-controls" hidden>
+              <button type="button" data-step="-1" aria-label="前のスライド">←</button>
+              <span aria-live="polite"></span>
+              <button type="button" data-step="1" aria-label="次のスライド">→</button>
+            </div>
+            <button type="button" id="save-png">PNG保存</button>
+            <button type="button" id="save-all-png" hidden>全部保存</button>
+          </div>
+        </div>
+      </fieldset>
       <div class="edit-actions">
         <button type="submit" class="publish" value="post">保存して投稿</button>
         <button type="submit" class="edit" value="save">保存</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="lightbox" aria-label="添付画像の拡大表示">
+    <div class="lightbox-panel">
+      <button type="button" id="close-lightbox" aria-label="閉じる">×</button>
+      <div id="lightbox-image" class="media-frame"></div>
+      <div class="media-controls">
+        <div id="lightbox-pages" class="media-controls" hidden>
+          <button type="button" data-step="-1" aria-label="前のスライド">←</button>
+          <span aria-live="polite"></span>
+          <button type="button" data-step="1" aria-label="次のスライド">→</button>
+        </div>
+        <button type="button" id="lightbox-save">PNG保存</button>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>

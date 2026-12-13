@@ -67,6 +67,463 @@ document.querySelector('#category-options').innerHTML = categories.map(category 
   '<label><input type="radio" name="category" value="' + category + '" required><span>' + category + '</span></label>'
 ).join('');
 
+const mediaTypes = { diagram: '図解', slides: 'スライド', illustration: 'イラスト' };
+const categoryColors = ['#7c5cbf', '#2f6fab', '#d9822b', '#2e8b62', '#5b6b78'];
+const canvasFont = '"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans CJK JP","Noto Sans JP","Yu Gothic","Meiryo",sans-serif';
+const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+const mediaCache = new Map();
+
+function shorten(text, limit) {
+  const chars = Array.from(graphemes.segment(text), part => part.segment);
+  if (chars.length <= limit) return text;
+  return chars.slice(0, limit - 1).join('').replace(/[「『（(、，：]+$/u, '') + '…';
+}
+
+function analyzeMedia(text) {
+  const sentences = text.split(/[。！？!?\n]+/u).map(part => part.trim()).filter(Boolean);
+  const first = sentences[0] || text.trim() || '投稿';
+  const clauses = sentence => sentence.split(/[,、，；;]/u)
+    .map(part => part.trim()).filter(Boolean);
+  const rest = sentences.slice(1);
+  const points = [...rest, ...clauses(first).slice(1)];
+  if (points.length < 2) {
+    const pieces = clauses(rest[0] || first);
+    if (pieces.length >= 2) points.splice(0, points.length, ...pieces);
+    else if (rest.length) points.unshift(first);
+    else {
+      const chars = Array.from(graphemes.segment(first), part => part.segment);
+      const middle = Math.ceil(chars.length / 2);
+      points.push(chars.slice(0, middle).join(''), chars.slice(middle).join('') || first);
+    }
+  }
+  const amount = String.raw`[０-９\d]+(?:[.,．，][０-９\d]+)*(?:億|万|千)?(?:円|年|ヶ月|か月|月|日|時間|分|秒|つ|件|人|回|倍|[%％])?`;
+  const pair = new RegExp('(' + amount + ')\\s*(?:→|から)\\s*(' + amount + ')', 'u').exec(text);
+  const comparison = pair ? [pair[1], pair[2]] : text.split(/→|から/u, 2).map(part => part.trim());
+  return {
+    title: shorten(first, 22),
+    points: points.slice(0, 4),
+    conclusion: sentences.at(-1) || first,
+    numbers: text.match(new RegExp(amount, 'gu')) || [],
+    comparison: comparison.length === 2 && comparison.every(Boolean) ? comparison : null,
+    steps: /まず|次に|最後|①/u.test(text),
+  };
+}
+
+function countSlides(text) {
+  return length(text) >= 80 && analyzeMedia(text).points.length >= 3 ? 4 : 3;
+}
+
+function normalizeMedia(post) {
+  if (!Object.hasOwn(post, 'media')) return false;
+  const raw = post.media;
+  let normalized;
+  if (raw && typeof raw.type === 'string' && Object.hasOwn(mediaTypes, raw.type)) {
+    normalized = {
+      type: raw.type,
+      prompt: typeof raw.prompt === 'string' ? raw.prompt.slice(0, 60).replace(/[\uD800-\uDBFF]$/u, '') : '',
+      variant: Number.isSafeInteger(raw.variant) && raw.variant >= 0 ? raw.variant : 0,
+    };
+    if (raw.type === 'slides') {
+      normalized.slidesCount = [3, 4].includes(raw.slidesCount) ? raw.slidesCount : countSlides(post.text);
+    }
+  }
+  if (normalized && Object.keys(raw).length === Object.keys(normalized).length
+      && Object.entries(normalized).every(([field, value]) => raw[field] === value)) return false;
+  if (normalized) post.media = normalized;
+  else delete post.media;
+  return true;
+}
+
+function canvasBox(ctx, x, y, width, height, color, radius = 0) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, radius);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function wrapCanvasText(ctx, text, width) {
+  const lines = [];
+  const opening = /[「『（［【〈《(]$/u;
+  const closing = /^[、。，．！？）」』】］〉》〕ぁぃぅぇぉっゃゅょァィゥェォッャュョー…!?]/u;
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    const segments = paragraph.split(/([０-９\d]+(?:[.,．，][０-９\d]+)*(?:億|万|千)?(?:円|年|ヶ月|か月|月|日|時間|分|秒|つ|件|人|回|倍|[%％])?)/u)
+      .flatMap((part, index) => index % 2 && ctx.measureText(part).width <= width
+        ? [part] : Array.from(graphemes.segment(part), item => item.segment));
+    for (const segment of segments) {
+      if (!line || ctx.measureText(line + segment).width <= width) {
+        line += segment;
+        continue;
+      }
+      const previous = Array.from(graphemes.segment(line), part => part.segment);
+      let carry = '';
+      while (previous.length > 1 && (opening.test(previous.at(-1)) || (closing.test(segment) && !carry))) {
+        carry = previous.pop() + carry;
+      }
+      lines.push(previous.join('').trimEnd());
+      line = (carry + segment).trimStart();
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function canvasText(ctx, text, x, y, width, height, options) {
+  const { color, size, maxLines = 1, weight = 700, align = 'left' } = options;
+  const min = Math.min(20, size);
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  const available = width - 8;
+  let fontSize = size;
+  let lines;
+  const fits = () => lines.length <= maxLines && lines.length * fontSize * 1.3 <= height
+    && lines.every(line => {
+      const metrics = ctx.measureText(line);
+      return metrics.width <= available
+        && metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent <= fontSize * 1.3
+        && (align === 'center'
+          ? Math.max(metrics.actualBoundingBoxLeft, metrics.actualBoundingBoxRight) <= width / 2
+          : metrics.actualBoundingBoxLeft <= 4 && metrics.actualBoundingBoxRight <= width - 4);
+    });
+  while (true) {
+    ctx.font = weight + ' ' + fontSize + 'px ' + canvasFont;
+    lines = wrapCanvasText(ctx, text, available);
+    if (fits() || fontSize === min) break;
+    fontSize = Math.max(min, fontSize - 2);
+  }
+  if (!fits()) {
+    const limit = Math.min(maxLines, Math.floor(height / (fontSize * 1.3)));
+    lines = lines.slice(0, limit);
+    if (!lines.length) return;
+    let last = Array.from(graphemes.segment(lines.pop()), item => item.segment);
+    do {
+      lines.push(last.join('').replace(/[「『（(]+$/u, '') + '…');
+      if (fits()) break;
+      lines.pop();
+      last.pop();
+      if (!last.length && lines.length) last = Array.from(lines.pop());
+    } while (last.length);
+    if (!fits()) return;
+  }
+  ctx.fillStyle = color;
+  const lineHeight = fontSize * 1.3;
+  lines.forEach((line, index) => {
+    ctx.fillText(line, align === 'center' ? x + width / 2 : x + 4, y + (index + .5) * lineHeight);
+  });
+}
+
+function drawingPalette(category, mode) {
+  const accent = categoryColors[categories.indexOf(category)] || categoryColors[4];
+  const blendWithWhite = fraction => '#' + accent.slice(1).match(/../gu).map(channel =>
+    Math.round(Number.parseInt(channel, 16) * fraction + 255 * (1 - fraction)).toString(16).padStart(2, '0')
+  ).join('');
+  if (mode === 'dark') return { bg: '#121b30', card: '#263550', ink: '#ffffff', accent: blendWithWhite(.37), brand: accent };
+  if (mode === 'brand') return { bg: accent, card: '#ffffff', ink: '#ffffff', accent: '#fff4cb', brand: accent };
+  return { bg: mode === 'tint' ? blendWithWhite(.10) : '#f8fafc', card: '#ffffff', ink: '#142238', accent, brand: accent };
+}
+
+function drawSignature(ctx, post, palette, page) {
+  canvasBox(ctx, 48, 48, 124, 38, palette.card, 19);
+  canvasText(ctx, post.category, 48, 53, 124, 26, {
+    color: palette.bg === '#121b30' ? '#ffffff' : '#142238', size: 20, align: 'center',
+  });
+  if (page) canvasText(ctx, page, 1060, 52, 92, 34, { color: palette.ink, size: 24, align: 'center' });
+  canvasText(ctx, '@koki_komai', 958, 597, 194, 30, { color: palette.ink, size: 20, align: 'center' });
+}
+
+function drawDiagram(ctx, post, analysis) {
+  const { variant, prompt } = post.media;
+  let layout = variant % 4;
+  if (/比較|ビフォー|前後/u.test(prompt)) layout = 1;
+  else if (/ステップ|手順|流れ/u.test(prompt)) layout = 2;
+  else if (!prompt && analysis.comparison && /→/u.test(post.text)) layout = (layout + 1) % 4;
+  else if (!prompt && analysis.steps) layout = (layout + 2) % 4;
+  const mode = ['light', 'tint', 'dark'][(variant + Math.floor(variant / 4)) % 3];
+  const palette = drawingPalette(post.category, mode);
+  const { bg, card, ink, accent } = palette;
+  const number = analysis.numbers.find(token => /[^\d０-９]/u.test(token)) || analysis.numbers[0];
+  const emphasis = /数字|大きく/u.test(prompt);
+  const count = /2つ|２つ|二つ|シンプル/u.test(prompt) ? 2 : 3;
+  const points = analysis.points.slice(0, count);
+  if (points.length < count && (/3つ|３つ|三つ/u.test(prompt) || layout === 2 || layout === 3 && count === 3)) {
+    points.push(analysis.title.replace(/…$/u, ''));
+  }
+
+  canvasBox(ctx, 0, 0, 1200, 675, bg);
+  canvasBox(ctx, 48, 218, 64, 7, accent, 3);
+  drawSignature(ctx, post, palette);
+  canvasText(ctx, analysis.title, 48, 105, number && layout !== 1 && layout !== 3 ? 806 : 1104, 106,
+    { color: ink, size: 55, maxLines: 2 });
+  if (number && layout !== 1 && layout !== 3) {
+    canvasText(ctx, number, 872, 115, 280, 94, { color: accent, size: emphasis ? 72 : 53, align: 'center' });
+  }
+
+  const drawCard = (point, index, x, y, w, h, heading, highlight) => {
+    canvasBox(ctx, x, y, w, h, card, 25);
+    if (heading) {
+      canvasBox(ctx, x + 24, y + 22, 49, 49, accent, 25);
+      canvasText(ctx, String(index + 1), x + 24, y + 30, 49, 35, { size: 25, color: bg, align: 'center' });
+      canvasText(ctx, heading, x + 85, y + 27, w - 109, 45, { color: ink, size: 30 });
+    }
+    if (highlight) {
+      canvasText(ctx, highlight, x + 24, y + 91, w - 48, 98, { color: accent, size: emphasis ? 75 : 60, align: 'center' });
+    }
+    const start = highlight ? 190 : heading ? 88 : 24;
+    canvasText(ctx, point, x + 24, y + start, w - 48, h - start - 20,
+      { color: ink, size: heading ? 34 : 29, maxLines: heading ? 5 : 3, weight: 600 });
+  };
+
+  if (layout === 1) {
+    const [before, after] = analysis.comparison || points;
+    [before, after].forEach((point, index) => {
+      const highlight = point.match(/[０-９\d][０-９\d.,．，]*(?:万|億|年|円|分|つ|回|人)?/u)?.[0]
+        || (!index ? number : '');
+      drawCard(point === highlight ? '' : point, index, 48 + index * 604, 250, 500, 318, ['今まで', 'これから'][index], highlight);
+    });
+    canvasText(ctx, '→', 548, 362, 104, 70, { color: accent, size: 53, align: 'center' });
+  } else if (layout === 3) {
+    const side = points.length === 3;
+    canvasBox(ctx, 393, 247, 414, 142, accent, 70);
+    canvasText(ctx, number || shorten(analysis.title, 11), 418, 272, 364, 105,
+      { color: bg, size: number ? (emphasis ? 80 : 70) : 43, maxLines: 2, align: 'center' });
+    points.forEach((point, index) => {
+      const w = side ? 352 : 530;
+      drawCard(point, index, 48 + index * (side ? 376 : 574), side && index === 1 ? 420 : 394, w, 148);
+    });
+  } else {
+    const step = layout === 2;
+    const gap = step ? 62 : 24;
+    const w = (1104 - gap * (points.length - 1)) / points.length;
+    points.forEach((point, index) => {
+      const x = 48 + index * (w + gap);
+      drawCard(point, index, x, step ? 280 : 248, w, step ? 265 : 324,
+        step ? 'ステップ' : shorten(point, 8));
+      if (step && index < points.length - 1) {
+        canvasText(ctx, '→', x + w, 383, gap, 57, { color: accent, size: 43, align: 'center' });
+      }
+    });
+  }
+}
+
+function drawSlide(ctx, post, analysis, index) {
+  const { variant, slidesCount, prompt } = post.media;
+  const mode = ['light', 'brand', 'dark'][variant % 3];
+  const palette = drawingPalette(post.category, mode);
+  const { bg, card, ink, accent, brand } = palette;
+  const alternate = variant % 2 === 1;
+  const last = index === slidesCount - 1;
+  const points = /2つ|二つ|シンプル/u.test(prompt) ? analysis.points.slice(0, 2) : analysis.points;
+  canvasBox(ctx, 0, 0, 1200, 675, bg);
+  canvasBox(ctx, alternate ? 1028 : 48, 115, 124, 9, accent, 4);
+  drawSignature(ctx, post, palette, (index + 1) + '/' + slidesCount);
+
+  if (index === 0) {
+    const number = analysis.numbers[0];
+    canvasText(ctx, analysis.title, 76, 165, number ? 865 : 1048, 224,
+      { color: ink, size: 89, maxLines: 2, align: alternate && !number ? 'center' : 'left' });
+    const extra = number || shorten(points[0], 24);
+    canvasText(ctx, extra, 76, 408, 1048, 115,
+      { color: accent, size: number ? (/数字|大きく/u.test(prompt) ? 84 : 67) : 37 });
+  } else {
+    const label = last ? 'まとめ' : String(index).padStart(2, '0');
+    const point = last ? analysis.conclusion : points[index - 1];
+    const detail = last ? '' : (points[index] || analysis.conclusion);
+    const side = alternate && !last;
+    canvasBox(ctx, 48, 145, 1104, 425, card, 30);
+    canvasText(ctx, label, 76, 181, side ? 158 : 1048, side ? 164 : 92,
+      { color: mode === 'brand' ? brand : accent, size: last ? 45 : side ? 110 : 64 });
+    const bodyX = side ? 258 : 76;
+    const bodyWidth = side ? 865 : 1048;
+    const bodyY = side ? 191 : 282;
+    const bodyColor = mode === 'brand' ? '#142238' : ink;
+    canvasText(ctx, point, bodyX, bodyY, bodyWidth, last ? 247 : 168,
+      { color: bodyColor, size: last ? 62 : 54, maxLines: 3 });
+    if (detail && detail !== point) canvasText(ctx, detail, bodyX, 459, bodyWidth, 82,
+      { color: bodyColor, size: 27, maxLines: 2, weight: 500 });
+  }
+}
+
+function drawIllustration(ctx, post, analysis) {
+  const { variant, prompt } = post.media;
+  const taste = variant % 3;
+  const dark = taste === 2;
+  const pop = taste === 1;
+  const palette = drawingPalette(post.category, dark ? 'dark' : pop ? 'brand' : 'tint');
+  const { brand, ink } = palette;
+  const motifs = [
+    [/ロケット|宇宙/u, 'rocket'], [/電球|ひらめき/u, 'bulb'],
+    [/チャート|株価|グラフ/u, 'chart'], [/会議|会話|チャット|吹き出し/u, 'speech'],
+    [/ロボット|チップ/u, 'robot'], [/ターゲット|目標/u, 'target'],
+    [/カード|リスト/u, 'cards'],
+  ];
+  const defaults = ['robot', 'cards', 'target', 'chart', 'bulb'];
+  const motif = motifs.find(([pattern]) => pattern.test(prompt))?.[1]
+    || motifs.find(([pattern]) => pattern.test(post.text))?.[1]
+    || defaults[categories.indexOf(post.category)] || 'bulb';
+  const reverse = Math.floor(variant / 3) % 2 === 1;
+  const artX = reverse ? 325 : 875;
+  const textX = reverse ? 575 : 48;
+  const foreground = dark ? '#9cf6ff' : pop ? '#fff4c9' : brand;
+  const surface = dark ? '#233255' : pop ? '#ffffff3d' : '#ffffff';
+  const circle = (x, y, radius, fill) => {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+  const path = (points, fill, closed = false) => {
+    ctx.beginPath();
+    points.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    if (closed) ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    ctx.stroke();
+  };
+
+  let background = palette.bg;
+  if (dark) {
+    background = ctx.createLinearGradient(0, 0, 1200, 675);
+    background.addColorStop(0, '#10172d');
+    background.addColorStop(1, brand);
+  }
+  canvasBox(ctx, 0, 0, 1200, 675, background);
+  circle(artX, 333, pop ? 216 : 198, surface);
+  if (pop) {
+    ctx.beginPath();
+    ctx.moveTo(0, 572);
+    ctx.bezierCurveTo(286, 488, 670, 729, 1200, 582);
+    ctx.lineTo(1200, 675);
+    ctx.lineTo(0, 675);
+    ctx.fillStyle = '#ffffff30';
+    ctx.fill();
+    circle(artX + 145, 178, 21, '#fff4c9');
+  }
+  if (!/シンプル/u.test(prompt)) {
+    for (const [x, y, r] of [[-161, -146, 10], [143, 130, 12], [158, -103, 6], [-138, 152, 6]]) {
+      circle(artX + x, 333 + y, r, foreground);
+    }
+  }
+  ctx.save();
+  ctx.translate(artX, 333);
+  ctx.strokeStyle = foreground;
+  ctx.lineWidth = 12;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const panel = (x, y, w, h) => {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 20);
+    ctx.fillStyle = surface;
+    ctx.fill();
+    ctx.stroke();
+  };
+  switch (motif) {
+    case 'rocket':
+      ctx.rotate(Math.PI / 5);
+      ctx.beginPath();
+      ctx.moveTo(0, -140);
+      ctx.bezierCurveTo(60, -105, 73, -3, 46, 64);
+      ctx.lineTo(-46, 64);
+      ctx.bezierCurveTo(-73, -3, -60, -105, 0, -140);
+      ctx.stroke();
+      circle(0, -47, 24, foreground);
+      path([[-57, -10], [-88, 67], [-47, 50]]);
+      path([[57, -10], [88, 67], [47, 50]]);
+      path([[-25, 84], [0, 132], [25, 84]]);
+      break;
+    case 'bulb':
+      ctx.beginPath();
+      ctx.moveTo(-44, 57);
+      ctx.bezierCurveTo(-44, 21, -84, 10, -84, -43);
+      ctx.bezierCurveTo(-84, -147, 84, -147, 84, -43);
+      ctx.bezierCurveTo(84, 10, 44, 21, 44, 57);
+      ctx.closePath();
+      ctx.stroke();
+      path([[-35, 82], [35, 82]]);
+      path([[-20, 105], [20, 105]]);
+      path([[-27, -38], [0, -12], [27, -38]]);
+      path([[0, -12], [0, 52]]);
+      break;
+    case 'chart':
+      path([[-126, -90], [-126, 93], [113, 93]]);
+      path([[-98, 55], [-52, 8], [-4, 34], [87, -65]]);
+      path([[42, -65], [87, -65], [87, -20]]);
+      circle(91, 26, 27, foreground);
+      circle(91, 26, 15, surface);
+      break;
+    case 'speech':
+      panel(-50, -89, 169, 103);
+      panel(-120, -26, 190, 113);
+      path([[-88, 86], [-88, 120], [-44, 86]], surface);
+      for (const x of [-77, -26, 25]) circle(x, 31, 10, foreground);
+      break;
+    case 'robot':
+      panel(-105, -62, 210, 149);
+      path([[0, -62], [0, -110]]);
+      circle(0, -117, 15, foreground);
+      circle(-38, -1, 17, foreground);
+      circle(38, -1, 17, foreground);
+      path([[-35, 49], [35, 49]]);
+      path([[-105, -10], [-131, -10], [-131, 45], [-105, 45]]);
+      path([[105, -10], [131, -10], [131, 45], [105, 45]]);
+      break;
+    case 'target':
+      circle(0, 0, 110, foreground);
+      circle(0, 0, 92, surface);
+      circle(0, 0, 67, foreground);
+      circle(0, 0, 48, surface);
+      circle(0, 0, 25, foreground);
+      path([[0, 0], [113, -113], [134, -114]]);
+      path([[113, -113], [113, -134]]);
+      break;
+    case 'cards':
+      panel(-71, -107, 174, 199);
+      panel(-109, -79, 174, 199);
+      for (const y of [-36, 12, 60]) {
+        path([[-84, y], [-75, y + 9], [-61, y - 8]]);
+        path([[-42, y], [37, y]]);
+      }
+      break;
+  }
+  ctx.restore();
+  canvasBox(ctx, textX, 188, 62, 8, foreground, 4);
+  canvasText(ctx, shorten(analysis.title, 20), textX, 221, 530, 226,
+    { color: ink, size: 69, maxLines: 2 });
+}
+
+function mediaImages(post) {
+  const { type, variant, prompt, slidesCount } = post.media;
+  const key = JSON.stringify([type, variant, prompt, slidesCount, post.category, post.text]);
+  if (mediaCache.has(key)) {
+    const cached = mediaCache.get(key);
+    mediaCache.delete(key);
+    mediaCache.set(key, cached);
+    return cached;
+  }
+  const analysis = analyzeMedia(post.text);
+  const images = Array.from({ length: slidesCount || 1 }, (_, index) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1200;
+    canvas.height = 675;
+    canvas.setAttribute('aria-hidden', 'true');
+    const ctx = canvas.getContext('2d');
+    if (type === 'diagram') drawDiagram(ctx, post, analysis);
+    if (type === 'slides') drawSlide(ctx, post, analysis, index);
+    if (type === 'illustration') drawIllustration(ctx, post, analysis);
+    return canvas;
+  });
+  if (mediaCache.size >= 18) mediaCache.delete(mediaCache.keys().next().value);
+  mediaCache.set(key, images);
+  return images;
+}
+
+function copyCanvas(source) {
+  const canvas = source.cloneNode();
+  canvas.getContext('2d').drawImage(source, 0, 0);
+  return canvas;
+}
+
 function initialState() {
   return {
     version: 2,
@@ -104,6 +561,9 @@ function migrateCategories(value) {
     for (const child of Object.values(item)) visit(child);
   }
   visit(value);
+  for (const post of [...value.candidates, ...value.posted.map(entry => entry?.post)]) {
+    if (post && typeof post.text === 'string' && normalizeMedia(post)) changed = true;
+  }
   return changed;
 }
 
@@ -139,7 +599,7 @@ function rowHTML(post) {
     + '<div class="reveal reveal-right" inert><button type="button" class="reject" data-action="reject">ボツ</button></div>'
     + '<div class="row-fg" tabindex="0"><span class="avatar" aria-hidden="true">康</span>'
     + '<div class="post-body"><div class="byline"><strong>康樹</strong><span class="handle">@koki_komai</span></div>'
-    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + categoryTag(post.category) + quote + '</div></div></article>';
+    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + categoryTag(post.category) + mediaHTML(post) + quote + '</div></div></article>';
 }
 
 function length(text) {
@@ -203,6 +663,7 @@ function learning() {
 
 function render() {
   closeRow();
+  let visiblePosts = [];
   categoryFilter.hidden = tab !== 'candidates';
   for (const button of categoryFilter.children) {
     button.setAttribute('aria-pressed', button.dataset.category === selectedCategory);
@@ -211,11 +672,13 @@ function render() {
     const posts = selectedCategory
       ? state.candidates.filter(post => post.category === selectedCategory)
       : state.candidates;
+    visiblePosts = posts;
     main.innerHTML = posts.map(rowHTML).join('') || '<p class="empty">'
       + (selectedCategory ? 'このカテゴリーの候補はありません' : '候補はありません') + '</p>';
   } else if (tab === 'posted') {
     const posts = state.posted.filter(entry => entry.at <= Date.now()).slice().reverse();
-    main.innerHTML = posts.map(({ post }) => '<article class="posted"><p>' + escapeHTML(post.text) + '</p>' + categoryTag(post.category) + '</article>').join('')
+    visiblePosts = posts.map(({ post }) => post);
+    main.innerHTML = posts.map(({ post }) => '<article class="posted"><p>' + escapeHTML(post.text) + '</p>' + categoryTag(post.category) + mediaHTML(post) + '</article>').join('')
       || '<p class="empty">投稿済みの本文はありません</p>';
   } else {
     const rules = learning();
@@ -231,6 +694,7 @@ function render() {
     main.innerHTML = '<section class="learn">' + summary + '<p>' + adoption + '</p>'
       + '<button type="button" class="publish" data-action="generate">学習を反映して新しい案を3本つくる</button></section>';
   }
+  queueMedia(visiblePosts);
 }
 
 function switchTab(next) {
@@ -449,7 +913,14 @@ document.addEventListener('click', event => {
   const button = event.target.closest('button');
   const action = button?.dataset.action;
   const row = event.target.closest('.row');
+  const attachment = button?.closest('.media');
+  const wasOpen = Boolean(openRow);
   if (!action || row !== openRow?.row) closeRow();
+  if (attachment) {
+    const post = mediaPosts.get(attachment);
+    if (!wasOpen && post && !row?.inert) openLightbox(post, Number(button.dataset.slide));
+    return;
+  }
   if (button?.dataset.tab) switchTab(button.dataset.tab);
   if (button?.parentElement === categoryFilter && button.dataset.category !== selectedCategory) {
     selectedCategory = button.dataset.category;
@@ -468,7 +939,9 @@ document.addEventListener('click', event => {
     copy.setCustomValidity('');
     editor.elements.slot.value = post.slot || '';
     editor.elements.category.value = post.category;
+    resetMediaEditor(post);
     sheet.showModal();
+    sheet.scrollTop = 0;
   } else {
     decide(row, action, post, index);
   }
@@ -503,6 +976,9 @@ editor.addEventListener('submit', event => {
   if (index < 0) return sheet.close();
   const before = state.candidates[index];
   const after = { ...before, text, slot: editor.elements.slot.value, category: editor.elements.category.value };
+  const media = readMediaEditor(text);
+  if (media) after.media = media;
+  else delete after.media;
   recordEdit(before.text, after.text, after.theme);
   state.candidates[index] = after;
   sheet.close();
@@ -547,5 +1023,233 @@ async function init() {
   switchTab(tab);
   refreshSchedule();
 }
+
+const mediaOptions = document.querySelector('#media-options');
+const mediaPrompt = document.querySelector('#media-prompt');
+const mediaPreview = document.querySelector('#media-preview');
+const previewPages = document.querySelector('#preview-pages');
+const thumbnails = document.querySelector('#media-thumbnails');
+const lightbox = document.querySelector('#lightbox');
+const lightboxPages = document.querySelector('#lightbox-pages');
+const saveAllPNG = document.querySelector('#save-all-png');
+const mediaPosts = new WeakMap();
+let timelineFrame;
+let previewTimer;
+let originalMediaPost;
+let editorVariant = 0;
+let previewIndex = 0;
+let lightboxPost;
+let lightboxIndex = 0;
+
+function mediaHTML(post) {
+  if (!post.media) return '';
+  const { type, slidesCount } = post.media;
+  const count = slidesCount || 1;
+  const grid = count === 3 ? ' media-three' : count === 4 ? ' media-four' : '';
+  const label = mediaTypes[type];
+  const buttons = Array.from({ length: count }, (_, index) => '<button type="button" data-slide="' + index
+    + '" aria-label="' + (slidesCount ? label + ' ' + (index + 1) + '枚目' : label) + 'を拡大"></button>').join('');
+  const badge = slidesCount ? '<span class="media-badge" aria-hidden="true">スライド ' + count + '枚</span>' : '';
+  return '<div class="media' + grid + '">' + buttons + badge + '</div>';
+}
+
+function queueMedia(posts) {
+  cancelAnimationFrame(timelineFrame);
+  const attachments = main.querySelectorAll('.media');
+  const attached = posts.filter(post => post.media);
+  attachments.forEach((element, index) => mediaPosts.set(element, attached[index]));
+  let index = 0;
+  function drawNext() {
+    const element = attachments[index++];
+    if (!element) return;
+    if (element.isConnected && !element.closest('[inert]')) {
+      const images = mediaImages(mediaPosts.get(element));
+      element.querySelectorAll('button').forEach((button, slide) => button.append(copyCanvas(images[slide])));
+    }
+    if (index < attachments.length) timelineFrame = requestAnimationFrame(drawNext);
+  }
+  if (attachments.length) timelineFrame = requestAnimationFrame(drawNext);
+}
+
+function readMediaEditor(text) {
+  const type = editor.elements.mediaType.value;
+  if (!type) return undefined;
+  const media = { type, prompt: mediaPrompt.value.slice(0, 60), variant: editorVariant };
+  if (type === 'slides') {
+    media.slidesCount = text === originalMediaPost.text && originalMediaPost.media?.slidesCount
+      ? originalMediaPost.media.slidesCount : countSlides(text);
+  }
+  return media;
+}
+
+function currentMediaPost() {
+  const text = copy.value.trim();
+  return { text, category: editor.elements.category.value, media: readMediaEditor(text) };
+}
+
+function updatePages(controls, index, count) {
+  controls.hidden = count < 2;
+  controls.querySelector('span').textContent = (index + 1) + '/' + count;
+  const [prev, next] = controls.querySelectorAll('button');
+  prev.disabled = index === 0;
+  next.disabled = index >= count - 1;
+}
+
+function updatePreview() {
+  clearTimeout(previewTimer);
+  const post = currentMediaPost();
+  mediaOptions.hidden = !post.media;
+  if (!post.media) {
+    mediaPreview.replaceChildren();
+    thumbnails.replaceChildren();
+    return;
+  }
+  document.querySelector('#pattern-number').textContent = 'パターン ' + (editorVariant + 1);
+  document.querySelector('#media-tastes').hidden = post.media.type !== 'illustration';
+  editor.elements.taste.value = String(editorVariant % 3);
+  const images = mediaImages(post);
+  const count = images.length;
+  previewIndex = Math.min(previewIndex, count - 1);
+  mediaPreview.replaceChildren(copyCanvas(images[previewIndex]));
+  const focused = thumbnails.contains(document.activeElement);
+  thumbnails.replaceChildren();
+  if (count > 1) {
+    images.forEach((canvas, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.slide = index;
+      button.setAttribute('aria-label', 'スライド ' + (index + 1) + '枚目');
+      button.setAttribute('aria-pressed', index === previewIndex);
+      button.append(copyCanvas(canvas));
+      thumbnails.append(button);
+    });
+    if (focused) thumbnails.children[previewIndex].focus({ preventScroll: true });
+  }
+  updatePages(previewPages, previewIndex, count);
+  saveAllPNG.hidden = count < 2;
+}
+
+function resetMediaEditor(post) {
+  originalMediaPost = post;
+  editor.elements.mediaType.value = post.media?.type || '';
+  mediaPrompt.value = post.media?.prompt || '';
+  editorVariant = post.media?.variant || 0;
+  previewIndex = 0;
+  updatePreview();
+}
+
+function debouncePreview() {
+  clearTimeout(previewTimer);
+  if (!mediaOptions.hidden) previewTimer = setTimeout(updatePreview, 250);
+}
+
+function showLightboxImage() {
+  const images = mediaImages(lightboxPost);
+  lightboxIndex = Math.max(0, Math.min(lightboxIndex, images.length - 1));
+  document.querySelector('#lightbox-image').replaceChildren(copyCanvas(images[lightboxIndex]));
+  updatePages(lightboxPages, lightboxIndex, images.length);
+}
+
+function openLightbox(post, index) {
+  lightboxPost = post;
+  lightboxIndex = index;
+  showLightboxImage();
+  lightbox.showModal();
+}
+
+function downloadPNG(canvas, filename) {
+  return new Promise(resolve => {
+    canvas.toBlob(blob => {
+      if (!blob) return resolve();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      resolve();
+    }, 'image/png');
+  });
+}
+
+async function saveMediaPNG(post, index, all = false) {
+  if (!post.media) return;
+  const images = mediaImages(post);
+  const type = post.media.type;
+  const selected = Math.min(index, images.length - 1);
+  const indexes = all ? images.map((_, i) => i) : [selected];
+  for (const i of indexes) {
+    const suffix = type === 'slides' ? 'slide-' + (i + 1) : type;
+    await downloadPNG(images[i], 'x-post-' + suffix + '.png');
+  }
+}
+
+main.addEventListener('contextmenu', event => {
+  if (event.target.closest('.media')) event.preventDefault();
+});
+copy.addEventListener('input', debouncePreview);
+mediaPrompt.addEventListener('input', debouncePreview);
+mediaPrompt.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+});
+editor.addEventListener('change', event => {
+  const { name, value } = event.target;
+  if (name === 'mediaType') {
+    previewIndex = 0;
+    updatePreview();
+  } else if (name === 'taste') {
+    const group = Math.floor(editorVariant / 3) * 3;
+    editorVariant = group + Number(value);
+    if (!Number.isSafeInteger(editorVariant)) editorVariant = Number(value);
+    updatePreview();
+  } else if (name === 'category' && !mediaOptions.hidden) {
+    updatePreview();
+  }
+});
+document.querySelector('#new-pattern').addEventListener('click', () => {
+  editorVariant = editorVariant === Number.MAX_SAFE_INTEGER ? 0 : editorVariant + 1;
+  updatePreview();
+});
+sheet.addEventListener('close', () => {
+  if (!sheet.open) clearTimeout(previewTimer);
+});
+thumbnails.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  previewIndex = Number(button.dataset.slide);
+  updatePreview();
+});
+previewPages.addEventListener('click', event => {
+  const step = Number(event.target.closest('button')?.dataset.step);
+  if (!step) return;
+  previewIndex = Math.max(0, previewIndex + step);
+  updatePreview();
+});
+document.querySelector('#save-png').addEventListener('click', () => saveMediaPNG(currentMediaPost(), previewIndex));
+saveAllPNG.addEventListener('click', () => saveMediaPNG(currentMediaPost(), previewIndex, true));
+lightboxPages.addEventListener('click', event => {
+  const step = Number(event.target.closest('button')?.dataset.step);
+  if (!step) return;
+  lightboxIndex += step;
+  showLightboxImage();
+});
+lightbox.addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  lightboxIndex += event.key === 'ArrowLeft' ? -1 : 1;
+  showLightboxImage();
+});
+lightbox.addEventListener('click', event => {
+  if (event.target === lightbox) lightbox.close();
+});
+document.querySelector('#close-lightbox').addEventListener('click', () => lightbox.close());
+document.querySelector('#lightbox-save').addEventListener('click', () => saveMediaPNG(lightboxPost, lightboxIndex));
+lightbox.addEventListener('close', () => {
+  if (lightbox.open) return;
+  document.querySelector('#lightbox-image').replaceChildren();
+  lightboxPost = null;
+});
 
 init();
