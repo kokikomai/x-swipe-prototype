@@ -44,48 +44,63 @@
   <div id="toast" hidden><span role="status" id="notice"></span><button type="button" id="undo">取り消す</button></div>
   <dialog id="sheet" aria-labelledby="edit-label">
     <form id="editor">
-      <div class="edit-heading"><label id="edit-label" for="copy">本文を編集</label><button type="button" id="close-sheet" aria-label="閉じる">×</button></div>
-      <textarea id="copy" rows="5" required></textarea>
-      <div id="post-check" role="status" aria-live="polite" hidden></div>
-      <fieldset id="reply-mode" hidden disabled>
-        <legend id="reply-mode-label">返し方</legend>
-        <div class="slots" role="radiogroup" aria-labelledby="reply-mode-label">
-          <label><input type="radio" name="replyMode" value="reply" data-reply-mode="reply"><span>リプで返す</span></label>
-          <label><input type="radio" name="replyMode" value="quote" data-reply-mode="quote"><span>引用で返す</span></label>
+      <div class="composer-header">
+        <div class="composer-heading">
+          <button type="button" id="close-sheet" autofocus>キャンセル</button>
+          <label id="edit-label" for="copy" class="composer-visually-hidden">本文を編集</label>
+          <button type="submit" value="save">下書き保存</button>
+          <button type="submit" class="composer-publish" value="post"><span>ポストする</span></button>
+          <button type="submit" class="composer-publish" value="reply" hidden><span>返信</span></button>
+          <button type="submit" class="composer-publish" value="quote" hidden><span>ポストする</span></button>
         </div>
-      </fieldset>
-      <fieldset>
-        <legend>予約時刻</legend>
-        <div class="slots" id="slot-options"></div>
-      </fieldset>
-      <fieldset class="image-editor">
-        <legend>画像</legend>
-        <div class="image-count" id="image-count"></div>
-        <div id="image-list"></div>
-        <button type="button" class="edit" id="choose-images">写真・画像を選ぶ</button>
-        <input type="file" id="image-file" accept="image/*" multiple hidden>
-        <p class="image-hint">画像をコピーしてあるときは、そのまま貼り付けできます</p>
-        <section class="ai-editor">
-          <h2>AIに画像を作ってもらう</h2>
-          <label for="ai-prompt">どんな画像にしたいか、ふつうに文章で指示してください</label>
-          <textarea id="ai-prompt" rows="3" maxlength="500" placeholder="例：この投稿の要点を白背景・青アクセントの図解1枚にまとめて"></textarea>
-          <div class="image-controls" id="ai-examples"></div>
-          <div class="image-controls">
-            <button type="button" class="publish" id="ai-generate">AIで画像を生成</button>
-            <button type="button" class="edit" id="ai-copy-prompt">指示文をコピー</button>
+        <fieldset id="reply-mode" hidden disabled>
+          <legend class="composer-visually-hidden">返し方</legend>
+          <div class="slots">
+            <label><input type="radio" name="replyMode" value="reply" data-reply-mode="reply"><span>リプ</span></label>
+            <label><input type="radio" name="replyMode" value="quote" data-reply-mode="quote"><span>引用</span></label>
           </div>
-          <textarea id="ai-copy-fallback" aria-label="コピーする指示文" rows="5" readonly hidden></textarea>
-          <p class="image-hint">生成後は、誤字・見切れ・本文と数字が合っているかを確認してください</p>
-          <details id="ai-settings-edit" class="ai-settings"></details>
-        </section>
-      </fieldset>
-      <p id="image-notice" role="status" hidden></p>
-      <div class="edit-actions">
-        <button type="submit" class="publish" value="post">保存して投稿</button>
-        <button type="submit" class="reply-publish" value="reply" hidden>リプで投稿</button>
-        <button type="submit" class="quote-publish" value="quote" hidden>引用で投稿</button>
-        <button type="submit" class="edit" value="save">保存</button>
+        </fieldset>
       </div>
+      <div class="composer-scroll">
+        <div id="composer-thread" hidden>
+          <p class="reply-context" id="composer-recipient">返信先：<span class="composer-handle"></span></p>
+        </div>
+        <div class="reply-draft">
+          <span class="avatar composer-avatar" aria-hidden="true"></span>
+          <div class="post-body">
+            <textarea id="copy" rows="1" placeholder="いまどうしてる？" required></textarea>
+            <div id="composer-quote" hidden></div>
+            <div id="image-list"></div>
+            <div id="post-check" role="status" aria-live="polite" hidden></div>
+          </div>
+        </div>
+        <fieldset>
+          <legend>予約時刻</legend>
+          <div class="slots" id="slot-options"></div>
+        </fieldset>
+        <fieldset class="image-editor">
+          <legend>画像</legend>
+          <div class="image-count" id="image-count"></div>
+          <button type="button" class="edit" id="choose-images">写真・画像を選ぶ</button>
+          <input type="file" id="image-file" accept="image/*" multiple hidden>
+          <p id="image-notice" role="status" hidden></p>
+          <p class="image-hint">画像をコピーしてあるときは、そのまま貼り付けできます</p>
+          <section class="ai-editor">
+            <h2>AIに画像を作ってもらう</h2>
+            <label for="ai-prompt">どんな画像にしたいか、ふつうに文章で指示してください</label>
+            <textarea id="ai-prompt" rows="3" maxlength="500" placeholder="例：この投稿の要点を白背景・青アクセントの図解1枚にまとめて"></textarea>
+            <div class="image-controls" id="ai-examples"></div>
+            <div class="image-controls">
+              <button type="button" class="publish" id="ai-generate">AIで画像を生成</button>
+              <button type="button" class="edit" id="ai-copy-prompt">指示文をコピー</button>
+            </div>
+            <textarea id="ai-copy-fallback" aria-label="コピーする指示文" rows="5" readonly hidden></textarea>
+            <p class="image-hint">生成後は、誤字・見切れ・本文と数字が合っているかを確認してください</p>
+            <details id="ai-settings-edit" class="ai-settings"></details>
+          </section>
+        </fieldset>
+      </div>
+      <div class="composer-toolbar"></div>
     </form>
   </dialog>
   <dialog id="lightbox" aria-label="添付画像の拡大表示">

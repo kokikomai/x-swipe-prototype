@@ -437,17 +437,22 @@ function replyActionHTML(kind, className) {
     + '" aria-label="' + label + 'で返す">' + label + '</button>';
 }
 
-function replyRowHTML(post) {
-  const isReply = post.kind === 'reply';
-  const alternate = isReply ? 'quote' : 'reply';
+function incomingPostHTML(post, className = '') {
   const handle = escapeHTML('@' + post.handle.replace(/^@+/, ''));
   const avatarColor = Array.from(post.handle).reduce((sum, char) => sum + char.codePointAt(0), 0) % 6;
-  const origin = '<div class="incoming-post' + (isReply ? ' thread-origin' : ' quoted-origin') + '">'
+  return '<div class="incoming-post ' + className + '">'
     + '<span class="avatar avatar-c' + avatarColor + '" aria-hidden="true">'
     + escapeHTML(Array.from(post.author.trim())[0] || '?') + '</span>'
     + '<div class="post-body"><div class="byline"><strong>' + escapeHTML(post.author)
     + '</strong><span class="handle">' + handle + '</span></div>'
     + '<p class="copy">' + escapeHTML(post.body) + '</p></div></div>';
+}
+
+function replyRowHTML(post) {
+  const isReply = post.kind === 'reply';
+  const alternate = isReply ? 'quote' : 'reply';
+  const handle = escapeHTML('@' + post.handle.replace(/^@+/, ''));
+  const origin = incomingPostHTML(post, isReply ? 'thread-origin' : 'quoted-origin');
   const modeNote = post.mode === alternate
     ? '<p class="reply-context reply-mode-note">返し方: ' + replyLabels[alternate] + 'で返す予定</p>' : '';
 
@@ -627,6 +632,7 @@ function saveMyRules(panel) {
   }
   if (sheet.open) {
     renderSlots(slotOptions.querySelector(':checked')?.value || '');
+    updateComposer();
     pendingPublish = null;
     renderPostCheck(editing?.origin);
   }
@@ -1304,9 +1310,31 @@ for (const type of ['click', 'submit', 'change', 'cancel', 'paste']) {
   }, true);
 }
 
-function updateReplyPublish(mode) {
-  editor.querySelector('button[value="reply"]').hidden = mode !== 'reply';
-  editor.querySelector('button[value="quote"]').hidden = mode !== 'quote';
+const composerScroll = editor.querySelector('.composer-scroll');
+const composerThread = document.querySelector('#composer-thread');
+const composerQuote = document.querySelector('#composer-quote');
+const composerRecipient = document.querySelector('#composer-recipient');
+const primaryButtons = [...editor.querySelectorAll('.composer-publish')];
+editor.querySelector('.composer-avatar').textContent = Array.from(sampleAuthor.name)[0];
+
+function resizeCopy() {
+  copy.style.height = 'auto';
+  copy.style.height = copy.scrollHeight + 'px';
+}
+
+function updateComposer() {
+  const mode = editing.isReply ? editor.elements.replyMode.value : 'post';
+  for (const button of primaryButtons) button.hidden = button.value !== mode;
+  primaryButtons[0].firstElementChild.textContent = editor.elements.slot.value ? '予約する' : 'ポストする';
+
+  composerThread.hidden = mode !== 'reply';
+  composerQuote.hidden = mode !== 'quote';
+  const origin = editor.querySelector('.incoming-post');
+  if (origin && editing.isReply) {
+    origin.classList.toggle('quoted-origin', mode === 'quote');
+    if (mode === 'quote') composerQuote.append(origin);
+    else composerThread.prepend(origin);
+  }
 }
 
 function renderPostCheck(origin, confirmation) {
@@ -1326,8 +1354,10 @@ function renderPostCheck(origin, confirmation) {
   return result;
 }
 
-replyMode.addEventListener('change', event => {
-  updateReplyPublish(event.target.value);
+slotOptions.addEventListener('change', updateComposer);
+window.addEventListener('resize', () => { if (sheet.open) resizeCopy(); });
+replyMode.addEventListener('change', () => {
+  updateComposer();
   pendingPublish = null;
   renderPostCheck(editing?.origin);
 });
@@ -1383,20 +1413,25 @@ document.addEventListener('click', async event => {
     editing = { id: post.id, isReply, origin: isReply ? post.body : undefined };
     pendingPublish = null;
     document.querySelector('#edit-label').textContent = isReply ? '返答案を編集' : '本文を編集';
-    editor.querySelector('[value="post"]').hidden = isReply;
     replyMode.hidden = !isReply;
     replyMode.disabled = !isReply;
     const mode = isReply ? post.mode ?? post.kind : '';
     if (isReply) editor.elements.replyMode.value = mode;
-    updateReplyPublish(mode);
-    editor.querySelector('[value="save"]').textContent = isReply ? '下書き保存' : '保存';
+    composerThread.querySelector('.incoming-post')?.remove();
+    composerQuote.innerHTML = isReply ? incomingPostHTML(post) : '';
+    if (isReply) {
+      composerRecipient.querySelector('.composer-handle').textContent = '@' + post.handle.replace(/^@+/, '');
+    }
     copy.value = post.text;
     copy.setCustomValidity('');
     renderPostCheck(editing.origin);
     renderSlots(post.slot || '');
+    updateComposer();
     resetImageEditor(post);
+    document.body.classList.add('composer-open');
     sheet.showModal();
-    sheet.scrollTop = 0;
+    resizeCopy();
+    composerScroll.scrollTop = 0;
   } else {
     savingPost = true;
     try { await decide(row, action, post, index, isReply); } finally { savingPost = false; }
@@ -1419,6 +1454,7 @@ main.addEventListener('keydown', event => {
 });
 
 copy.addEventListener('input', () => {
+  resizeCopy();
   copy.setCustomValidity('');
   pendingPublish = null;
   renderPostCheck(editing?.origin);
@@ -1440,6 +1476,7 @@ editor.addEventListener('submit', async event => {
   const draft = imageDraft;
   if (draft.uploading || draft.controller) {
     imageNotice('画像の追加が終わってから保存してください');
+    document.querySelector('#image-notice').scrollIntoView({ block: 'nearest' });
     return;
   }
   const after = { ...before, text, slot: editor.elements.slot.value, images: draft.images };
@@ -1638,12 +1675,6 @@ function renderImageEditor() {
     thumb.append(preview, remove);
     return thumb;
   }));
-  if (!images.length) {
-    const empty = document.createElement('p');
-    empty.className = 'image-hint';
-    empty.textContent = 'まだ画像がありません';
-    imageList.append(empty);
-  }
   aiGenerate.disabled = Boolean(controller);
   aiGenerate.setAttribute('aria-busy', Boolean(controller));
   aiGenerate.textContent = controller ? '生成中…' : 'AIで画像を生成';
@@ -1811,6 +1842,7 @@ document.addEventListener('paste', event => {
 });
 sheet.addEventListener('close', () => {
   if (sheet.open) return;
+  document.body.classList.remove('composer-open');
   imageDraft?.controller?.abort();
   imageDraft = null;
   cleanMedia();
