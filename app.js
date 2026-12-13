@@ -54,7 +54,8 @@ const MAX_IMAGES = 20;
 // The Node server (server.js on port 3200) is the only host with /api/state.
 // On static hosts (GitHub Pages etc.) skip /api calls and use localStorage only.
 const useServer = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '3200';
-const widths = { right: 156, left: 82 };
+const widths = { right: 156, replyRight: 234, left: 82 };
+const replyLabels = { reply: 'リプ', quote: '引用' };
 const endings = ['でした', 'ました', 'です', 'ます', 'した', 'だった', 'だ', 'よ', 'ね'];
 const main = document.querySelector('#main');
 const nav = document.querySelector('#nav');
@@ -64,7 +65,10 @@ const sheet = document.querySelector('#sheet');
 const editor = document.querySelector('#editor');
 const copy = document.querySelector('#copy');
 const categoryFilter = document.querySelector('#category-filter');
+const replyFilter = document.querySelector('#reply-filter');
+const replyCount = document.querySelector('#reply-count');
 let selectedCategory = '';
+let selectedReplyFilter = 'all';
 let tab = 'candidates';
 
 let state;
@@ -123,11 +127,52 @@ function migrateBrain(value) {
   return true;
 }
 
+function initialReplies() {
+  return [
+    ['reply', '商談メモのミナ', '@fable_sales_mina',
+      '営業でAIを使いたいんですが、最初にどの作業から試すといいですか？',
+      '20代のうちにAIと営業を経験して、課金してでも知見を貯める',
+      '僕なら商談後の振り返りから始めます。次に何を聞くか一緒に整理するだけでも、使いどころが見えてきます。'],
+    ['reply', '小さなチームのハル', '@fable_team_haru',
+      'やりたい人に手を挙げてもらって、誰も手を挙げなかった仕事はどうしてますか？',
+      '任せる仕事の中身を先に見せ、やりたい人に手を挙げてもらう',
+      'まず、何を任せたいのか伝わってるか見直します。それでも必要な仕事なら、期限や負担も含めて相談しますね。'],
+    ['reply', '練習中のソウ', '@fable_sales_sou',
+      '件数だけ追ってた時より、先輩に商談後の感想を聞くようになってから手応えがあります。',
+      '営業は量をこなしながら、仲間のフィードバックで質を上げる',
+      '振り返る相手がいると、次に試すことが見えますよね。量をやった分だけ、その違いにも気づきやすくなると思います。'],
+    ['reply', '現場ノートのユイ', '@fable_field_yui',
+      '専門家に大丈夫と言われていたなら、現場の違和感は誰が拾うんですか？',
+      '業務委託の運用を見直し、希望者の正社員化も含めて組織を直す',
+      '現場の実態を確認するのも、経営側の仕事やと思ってます。引っかかったことを言える場も含めて見直したいです。'],
+    ['quote', 'しごと帳のナギ', '@fable_work_nagi',
+      '買収に限らず、責任者が替わったときに取引先との関係を誰がつなげるかって大事だと思う。',
+      '会社を買うときは、事業を支える人が参画後も担える役割から見る',
+      'その視点は大事ですね。数字を作ってきた関係が誰に支えられてるか、引き継いだあとまで考えておきたいです。'],
+    ['quote', '家計ノートのトワ', '@fable_budget_towa',
+      '格上にお金を払うって、払える人ほど有利ってだけでは？',
+      '20代の自分に効いたのは、格上の人から学ぶ機会にお金を使うこと',
+      '使える金額には差がありますよね。僕の場合は、何を聞いてそのあと何を試すかを決めてから払った方が、学びが残りました。'],
+    ['quote', '夕方ノートのリツ', '@fable_evening_ritsu',
+      '寄付の話で、受け入れてくれたスタッフへの感謝まで書いてあったのが印象に残った。',
+      '育った児童養護施設へ会社として寄付し、若者の未来にお金を回す',
+      '読んでくれてありがとうございます。会社で続けていくなら、普段の仕事を支えてくれてる人への感謝は忘れたくないです。'],
+    ['quote', '週報を書くアオ', '@fable_weekly_ao',
+      '社長がまず動くという話、目標を掲げる会議の最後に「今週、自分がやること」まで決めると現場でも使えそう。',
+      '大きな目標を掲げるなら、まず社長がその言葉にふさわしい行動をする',
+      '今週やることまで落とすの、いいですね。自分が何をやったか、次の週に話せるところまでやりたいです。'],
+  ].map(([kind, author, handle, body, target, text]) => ({
+    id: 'reaction-' + Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
+    kind, author, handle, body, target, text, slot: '', images: [],
+  }));
+}
+
 function initialState() {
   return {
     version: 2,
     serial: 0,
     candidates: initialBrainPosts(),
+    replies: initialReplies(),
     brainVersion,
     brain: initialBrain(),
     posted: [],
@@ -155,7 +200,7 @@ function migrateCategories(value) {
   let changed = false;
   function visit(item) {
     if (!item || typeof item !== 'object') return;
-    if (typeof item.id === 'string' && typeof item.text === 'string' && !categories.includes(item.category)) {
+    if (typeof item.id === 'string' && typeof item.text === 'string' && !replyLabels[item.kind] && !categories.includes(item.category)) {
       item.category = inferCategory(item);
       changed = true;
     }
@@ -166,7 +211,7 @@ function migrateCategories(value) {
 }
 
 function statePosts(value) {
-  return [...value.candidates, ...value.posted.map(entry => entry?.post)].filter(Boolean);
+  return [...value.candidates, ...(value.replies || []), ...value.posted.map(entry => entry?.post)].filter(Boolean);
 }
 
 function openMediaDB() {
@@ -336,6 +381,40 @@ function rowHTML(post) {
     + '<p class="copy">' + escapeHTML(post.text) + '</p>' + postTags(post) + attachmentHTML(post) + quote + '</div></div></article>';
 }
 
+function replyBadge(kind) {
+  return '<span class="reply-kind reply-kind-' + kind + '">' + replyLabels[kind] + '</span>';
+}
+
+function originHTML(origin, kind) {
+  return '<blockquote class="reply-origin"><div class="byline">' + (kind ? replyBadge(kind) : '')
+    + '<strong>' + escapeHTML(origin.author) + '</strong><span class="handle">' + escapeHTML(origin.handle)
+    + '</span></div><p class="copy">' + escapeHTML(origin.body) + '</p>'
+    + '<p class="reply-context">@koki_komai の『' + escapeHTML(origin.target) + '』へ</p></blockquote>';
+}
+
+function replyRowHTML(post) {
+  return '<article class="row reply-row" data-id="' + escapeHTML(post.id) + '" data-kind="' + post.kind + '">'
+    + '<div class="row-bg"><div class="reveal reveal-left" inert>'
+    + '<button type="button" class="reply-publish" data-action="reply" aria-label="リプで投稿">リプ</button>'
+    + '<button type="button" class="quote-publish" data-action="quote" aria-label="引用で投稿">引用</button>'
+    + '<button type="button" class="reply-edit" data-action="edit" aria-label="返答案を編集">編集</button></div>'
+    + '<div class="reveal reveal-right" inert>'
+    + '<button type="button" class="reply-dismiss" data-action="dismiss" aria-label="返答案をボツにする">ボツ</button></div></div>'
+    + '<div class="row-fg" tabindex="0"><div class="post-body">' + originHTML(post, post.kind)
+    + '<p class="reply-answer-label">康樹さんの返答案</p><p class="copy">' + escapeHTML(post.text) + '</p>'
+    + attachmentHTML(post) + '</div></div></article>';
+}
+
+function postedHTML({ post, kind = post.kind, origin = post.origin }) {
+  const reaction = kind === 'reply' || kind === 'quote';
+  const context = reaction && origin
+    ? '<p class="reply-context">' + escapeHTML(origin.handle) + (kind === 'reply' ? ' へのリプ' : ' の投稿を引用') + '</p>'
+    : '';
+  return '<article class="posted">' + (reaction ? replyBadge(kind) + context : '')
+    + '<p>' + escapeHTML(post.text) + '</p>' + (reaction ? '' : postTags(post)) + attachmentHTML(post)
+    + (reaction && origin ? originHTML(origin) : '') + '</article>';
+}
+
 function length(text) {
   return Array.from(text).length;
 }
@@ -366,11 +445,12 @@ function learning() {
   const edited = state.edits.map(edit => ({
     ...edit, weight: 2,
   }));
-  const accepted = state.posted.map(({ post }) => ({
+  const candidatePosts = state.posted.filter(({ post, kind }) => !kind && !post.kind);
+  const accepted = candidatePosts.map(({ post }) => ({
     theme: post.theme, length: length(post.text), endings: endingCounts(post.text), removed: [], weight: 1,
   }));
   const adopted = new Map(categories.map(category => [category, 0]));
-  for (const { post } of state.posted) {
+  for (const { post } of candidatePosts) {
     adopted.set(post.category, adopted.get(post.category) + 1);
   }
   const samples = [...accepted, ...edited];
@@ -623,6 +703,11 @@ main.addEventListener('click', event => {
 function render() {
   closeRow();
   let visiblePosts = [];
+  updateReplyCount();
+  replyFilter.hidden = tab !== 'replies';
+  for (const button of replyFilter.children) {
+    button.setAttribute('aria-pressed', button.dataset.replyFilter === selectedReplyFilter);
+  }
   categoryFilter.hidden = tab !== 'candidates';
   for (const button of categoryFilter.children) {
     button.setAttribute('aria-pressed', button.dataset.category === selectedCategory);
@@ -634,10 +719,16 @@ function render() {
     visiblePosts = posts;
     main.innerHTML = posts.map(rowHTML).join('') || '<p class="empty">'
       + (selectedCategory ? 'このカテゴリーの候補はありません' : '候補はありません') + '</p>';
+  } else if (tab === 'replies') {
+    visiblePosts = state.replies.filter(post => selectedReplyFilter === 'all' || post.kind === selectedReplyFilter);
+    main.innerHTML = visiblePosts.map(replyRowHTML).join('') || (state.replies.length
+      ? '<p class="empty">この種類の未処理の反応はありません</p>'
+      : '<div class="empty"><p>届いた反応はすべて処理しました</p>'
+        + '<button type="button" class="publish" data-action="reload-replies">新しい届いた反応を読み込む</button></div>');
   } else if (tab === 'posted') {
     const posts = state.posted.filter(entry => entry.at <= Date.now()).slice().reverse();
     visiblePosts = posts.map(({ post }) => post);
-    main.innerHTML = posts.map(({ post }) => '<article class="posted"><p>' + escapeHTML(post.text) + '</p>' + postTags(post) + attachmentHTML(post) + '</article>').join('')
+    main.innerHTML = posts.map(postedHTML).join('')
       || '<p class="empty">投稿済みの本文はありません</p>';
   } else {
     const rules = learning();
@@ -705,6 +796,15 @@ function generate() {
   switchTab('candidates');
 }
 
+function updateReplyCount() {
+  replyCount.textContent = state.replies.length;
+  replyCount.hidden = !state.replies.length;
+}
+
+function rightWidth(row) {
+  return row.classList.contains('reply-row') ? widths.replyRight : widths.right;
+}
+
 function setOffset(row, offset) {
   row.style.setProperty('--offset', offset + 'px');
 }
@@ -755,7 +855,7 @@ function movePointer(event) {
 
   if (current.mode !== 'horizontal') return;
   if (event.cancelable) event.preventDefault();
-  const offset = Math.max(-widths.left, Math.min(widths.right, current.base + dx));
+  const offset = Math.max(-widths.left, Math.min(rightWidth(current.row), current.base + dx));
   current.offset = offset;
   setOffset(current.row, offset);
   current.samples.push({ x: event.clientX, time: event.timeStamp });
@@ -778,7 +878,7 @@ function finishPointer(event) {
     return;
   }
 
-  const width = offset > 0 ? widths.right : widths.left;
+  const width = offset > 0 ? rightWidth(row) : widths.left;
   const sample = samples[0];
   const elapsed = event.timeStamp - sample.time;
   const velocity = elapsed > 0 && elapsed <= 110 ? (event.clientX - sample.x) / elapsed : 0;
@@ -844,26 +944,34 @@ function animateRemoval(row) {
   }
 }
 
-async function decide(row, action, post, index) {
-  const rejected = action === 'reject';
-  const [removed] = state.candidates.splice(index, 1);
-  const entry = rejected ? null : { post, at: nextTime(post.slot) };
+async function decide(row, action, post, index, isReply) {
+  const rejected = action === 'reject' || action === 'dismiss';
+  const list = isReply ? state.replies : state.candidates;
+  const [removed] = list.splice(index, 1);
+  let published = post;
+  if (isReply && !rejected) {
+    const { id, text, slot, images, author, handle, body, target } = post;
+    published = { id, theme: 0, text, slot, images, kind: action, origin: { author, handle, body, target } };
+  }
+  const entry = rejected ? null : { post: published, at: nextTime(post.slot) };
   if (entry) state.posted.push(entry);
   if (!await save(useServer, removed.images)) {
     cleanMedia();
     if (entry) state.posted.pop();
-    state.candidates.splice(index, 0, removed);
+    list.splice(index, 0, removed);
     return false;
   }
   if (row) animateRemoval(row);
   openRow = null;
+  updateReplyCount();
   refreshSchedule();
-  const message = rejected ? 'ボツにしました' : post.slot ? post.slot + 'に予約しました' : '投稿しました';
+  const message = rejected ? 'ボツにしました' : isReply ? replyLabels[action] + 'しました'
+    : post.slot ? post.slot + 'に予約しました' : '投稿しました';
   showToast(message, rejected ? '元に戻す' : '取り消す', async () => {
     if (entry) state.posted.splice(state.posted.indexOf(entry), 1);
-    state.candidates.splice(index, 0, removed);
+    list.splice(index, 0, removed);
     if (!await save()) {
-      state.candidates.splice(index, 1);
+      list.splice(index, 1);
       if (entry) state.posted.push(entry);
     }
     refreshSchedule();
@@ -908,14 +1016,39 @@ document.addEventListener('click', async event => {
     render();
     window.scrollTo(0, 0);
   }
+  if (button?.parentElement === replyFilter && button.dataset.replyFilter !== selectedReplyFilter) {
+    selectedReplyFilter = button.dataset.replyFilter;
+    render();
+    window.scrollTo(0, 0);
+  }
+  if (action === 'reload-replies' && !state.replies.length) {
+    savingPost = true;
+    state.replies = initialReplies();
+    try {
+      if (await save()) {
+        selectedReplyFilter = 'all';
+        render();
+        showToast('届いた反応を読み込みました');
+      } else {
+        state.replies = [];
+      }
+    } finally { savingPost = false; }
+  }
   if (action === 'generate') generate();
   if (!row || !action || row.inert) return;
-  const index = state.candidates.findIndex(post => post.id === row.dataset.id);
+  const isReply = row.classList.contains('reply-row');
+  const list = isReply ? state.replies : state.candidates;
+  const index = list.findIndex(post => post.id === row.dataset.id);
   if (index < 0) return;
-  const post = state.candidates[index];
+  const post = list[index];
   if (action === 'edit') {
     closeRow();
-    editing = post.id;
+    editing = { id: post.id, isReply };
+    document.querySelector('#edit-label').textContent = isReply ? '返答案を編集' : '本文を編集';
+    editor.querySelector('[value="post"]').hidden = isReply;
+    editor.querySelector('[value="reply"]').hidden = !isReply;
+    editor.querySelector('[value="quote"]').hidden = !isReply;
+    editor.querySelector('[value="save"]').textContent = isReply ? '下書き保存' : '保存';
     copy.value = post.text;
     copy.setCustomValidity('');
     editor.elements.slot.value = post.slot || '';
@@ -924,7 +1057,7 @@ document.addEventListener('click', async event => {
     sheet.scrollTop = 0;
   } else {
     savingPost = true;
-    try { await decide(row, action, post, index); } finally { savingPost = false; }
+    try { await decide(row, action, post, index, isReply); } finally { savingPost = false; }
   }
 });
 
@@ -938,7 +1071,7 @@ main.addEventListener('keydown', event => {
   if (!event.target.classList.contains('row-fg') || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
   event.preventDefault();
   closeRow();
-  const offset = event.key === 'ArrowRight' ? widths.right : -widths.left;
+  const offset = event.key === 'ArrowRight' ? rightWidth(row) : -widths.left;
   reveal(row, offset);
   row.querySelector(offset > 0 ? '.reveal-left button' : '.reveal-right button').focus();
 });
@@ -953,9 +1086,11 @@ editor.addEventListener('submit', async event => {
     copy.reportValidity();
     return;
   }
-  const index = state.candidates.findIndex(post => post.id === editing);
+  const { id, isReply } = editing;
+  const list = isReply ? state.replies : state.candidates;
+  const index = list.findIndex(post => post.id === id);
   if (index < 0) return sheet.close();
-  const before = state.candidates[index];
+  const before = list[index];
   const draft = imageDraft;
   if (draft.uploading || draft.controller) {
     imageNotice('画像の追加が終わってから保存してください');
@@ -963,16 +1098,17 @@ editor.addEventListener('submit', async event => {
   }
   const after = { ...before, text, slot: editor.elements.slot.value, images: draft.images };
   const editCount = state.edits.length;
-  recordEdit(before.text, after.text, after.theme);
-  state.candidates[index] = after;
-  const publish = event.submitter?.value === 'post';
+  if (!isReply) recordEdit(before.text, after.text, after.theme);
+  list[index] = after;
+  const action = event.submitter?.value;
+  const publish = isReply ? action === 'reply' || action === 'quote' : action === 'post';
   const row = [...main.querySelectorAll('.row')].find(item => item.dataset.id === after.id);
   savingPost = true;
   let saved;
-  try { saved = await (publish ? decide(row, 'post', after, index) : save()); }
+  try { saved = await (publish ? decide(row, action, after, index, isReply) : save()); }
   finally { savingPost = false; }
   if (!saved) {
-    state.candidates[index] = before;
+    list[index] = before;
     state.edits.length = editCount;
     const savedIds = new Set((before.images || []).map(image => image.id));
     draft.images = draft.images.filter(image => savedIds.has(image.id));
@@ -983,7 +1119,7 @@ editor.addEventListener('submit', async event => {
   sheet.close();
   if (!publish) {
     render();
-    showToast('保存しました');
+    showToast(isReply ? '下書きを保存しました' : '保存しました');
   }
 });
 
@@ -1017,9 +1153,11 @@ async function init() {
     state ??= initialState();
     const categoriesChanged = migrateCategories(state);
     const brainChanged = migrateBrain(state);
+    const repliesChanged = !Array.isArray(state.replies);
+    if (repliesChanged) state.replies = initialReplies();
     const imagesChanged = await restoreImages(state, useServer && state === local);
-    if (categoriesChanged || brainChanged || imagesChanged || (loaded && state !== local)) {
-      await save(useServer && state !== local && (categoriesChanged || brainChanged));
+    if (categoriesChanged || brainChanged || repliesChanged || imagesChanged || (loaded && state !== local)) {
+      await save(useServer && state !== local && (categoriesChanged || brainChanged || repliesChanged));
     }
   }
   switchTab(tab);

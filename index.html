@@ -15,11 +15,22 @@
   <header>
     <h1>スワイプ投稿</h1>
     <div id="category-filter" class="category-filter" role="group" aria-label="候補のカテゴリー" hidden></div>
+    <div id="reply-filter" class="category-filter" role="group" aria-label="届いた反応の種類" hidden>
+      <button type="button" data-reply-filter="all" aria-pressed="true">すべて</button>
+      <button type="button" data-reply-filter="reply" aria-pressed="false">リプ</button>
+      <button type="button" data-reply-filter="quote" aria-pressed="false">引用</button>
+    </div>
   </header>
   <main id="main"></main>
   <nav id="nav" aria-label="メインナビゲーション">
     <button type="button" data-tab="candidates" aria-current="page">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg>候補
+    </button>
+    <button type="button" data-tab="replies">
+      <span class="nav-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H5l1.5-3.5A8 8 0 1 1 20 11Z"/></svg>
+        <span id="reply-count" class="reply-count" hidden></span>
+      </span>返信・引用
     </button>
     <button type="button" data-tab="posted">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 12l3 3 5-6"/></svg>投稿済み
@@ -65,6 +76,8 @@
       <p id="image-notice" role="status" hidden></p>
       <div class="edit-actions">
         <button type="submit" class="publish" value="post">保存して投稿</button>
+        <button type="submit" class="reply-publish" value="reply" hidden>リプで投稿</button>
+        <button type="submit" class="quote-publish" value="quote" hidden>引用で投稿</button>
         <button type="submit" class="edit" value="save">保存</button>
       </div>
     </form>
