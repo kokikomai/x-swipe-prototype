@@ -62,6 +62,10 @@
         </fieldset>
       </div>
       <div class="composer-scroll">
+        <div class="composer-schedule" id="composer-schedule" hidden>
+          <button type="button" id="open-schedule" aria-expanded="false" aria-controls="slot-panel"></button>
+          <button type="button" id="clear-schedule" aria-label="予約を解除">×</button>
+        </div>
         <div id="composer-thread" hidden>
           <p class="reply-context" id="composer-recipient">返信先：<span class="composer-handle"></span></p>
         </div>
@@ -74,33 +78,56 @@
             <div id="post-check" role="status" aria-live="polite" hidden></div>
           </div>
         </div>
-        <fieldset>
-          <legend>予約時刻</legend>
+        <input type="file" id="image-file" accept="image/*" multiple hidden>
+        <fieldset id="slot-panel" hidden>
+          <legend class="composer-visually-hidden">予約時刻</legend>
           <div class="slots" id="slot-options"></div>
         </fieldset>
-        <fieldset class="image-editor">
-          <legend>画像</legend>
-          <div class="image-count" id="image-count"></div>
-          <button type="button" class="edit" id="choose-images">写真・画像を選ぶ</button>
-          <input type="file" id="image-file" accept="image/*" multiple hidden>
-          <p id="image-notice" role="status" hidden></p>
-          <p class="image-hint">画像をコピーしてあるときは、そのまま貼り付けできます</p>
-          <section class="ai-editor">
-            <h2>AIに画像を作ってもらう</h2>
-            <label for="ai-prompt">どんな画像にしたいか、ふつうに文章で指示してください</label>
-            <textarea id="ai-prompt" rows="3" maxlength="500" placeholder="例：この投稿の要点を白背景・青アクセントの図解1枚にまとめて"></textarea>
-            <div class="image-controls" id="ai-examples"></div>
-            <div class="image-controls">
-              <button type="button" class="publish" id="ai-generate">AIで画像を生成</button>
-              <button type="button" class="edit" id="ai-copy-prompt">指示文をコピー</button>
-            </div>
-            <textarea id="ai-copy-fallback" aria-label="コピーする指示文" rows="5" readonly hidden></textarea>
-            <p class="image-hint">生成後は、誤字・見切れ・本文と数字が合っているかを確認してください</p>
-            <details id="ai-settings-edit" class="ai-settings"></details>
-          </section>
-        </fieldset>
+        <section class="ai-editor" id="ai-panel" hidden>
+          <h2>AIに画像を作ってもらう</h2>
+          <label for="ai-prompt">どんな画像にしたいか、ふつうに文章で指示してください</label>
+          <textarea id="ai-prompt" rows="3" maxlength="500" placeholder="例：この投稿の要点を白背景・青アクセントの図解1枚にまとめて"></textarea>
+          <div class="image-controls" id="ai-examples"></div>
+          <div class="image-controls">
+            <button type="button" class="publish" id="ai-generate">AIで画像を生成</button>
+            <button type="button" class="edit" id="ai-copy-prompt">指示文をコピー</button>
+          </div>
+          <textarea id="ai-copy-fallback" aria-label="コピーする指示文" rows="5" readonly hidden></textarea>
+          <p class="image-hint">生成後は、誤字・見切れ・本文と数字が合っているかを確認してください</p>
+          <details id="ai-settings-edit" class="ai-settings"></details>
+        </section>
+        <p id="image-notice" role="status" hidden></p>
       </div>
-      <div class="composer-toolbar"></div>
+      <div class="composer-toolbar">
+        <button type="button" class="composer-tool" id="choose-images" aria-label="写真・画像を選ぶ" aria-describedby="image-count" title="画像をコピーしてあるときは、そのまま貼り付けできます">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="3"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <path d="m3 17 4-4 4 4 5-6 5 6"/>
+          </svg>
+          <span id="image-badge" aria-hidden="true" hidden></span>
+        </button>
+        <span class="composer-visually-hidden" id="image-count"></span>
+        <button type="button" class="composer-tool" id="toggle-ai" aria-label="AIに画像を作ってもらう" aria-expanded="false" aria-controls="ai-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m10 4 2.2 5.8L18 12l-5.8 2.2L10 20l-2.2-5.8L2 12l5.8-2.2L10 4ZM19 2v6m-3-3h6m-3 11v4m-2-2h4"/>
+          </svg>
+        </button>
+        <button type="button" class="composer-tool" id="toggle-slot" aria-label="予約時刻" aria-expanded="false" aria-controls="slot-panel" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v5M3 9h17M7 2v4m9-4v4"/>
+            <circle cx="17.5" cy="17.5" r="4.5"/>
+            <path d="M17.5 15v2.5l1.5 1"/>
+          </svg>
+        </button>
+        <div id="character-ring" role="img" aria-label="残り140字">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <circle cx="16" cy="16" r="14" />
+            <circle id="character-progress" cx="16" cy="16" r="14" pathLength="100" stroke-dasharray="0 100" />
+          </svg>
+          <span id="character-remaining" aria-hidden="true"></span>
+        </div>
+      </div>
     </form>
   </dialog>
   <dialog id="lightbox" aria-label="添付画像の拡大表示">

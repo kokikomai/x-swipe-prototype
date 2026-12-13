@@ -1315,7 +1315,48 @@ const composerThread = document.querySelector('#composer-thread');
 const composerQuote = document.querySelector('#composer-quote');
 const composerRecipient = document.querySelector('#composer-recipient');
 const primaryButtons = [...editor.querySelectorAll('.composer-publish')];
+const aiToggle = document.querySelector('#toggle-ai');
+const aiPanel = document.querySelector('#ai-panel');
+const slotToggle = document.querySelector('#toggle-slot');
+const slotPanel = document.querySelector('#slot-panel');
+const schedule = document.querySelector('#composer-schedule');
+const scheduleButton = document.querySelector('#open-schedule');
+const characterRing = document.querySelector('#character-ring');
+const characterProgress = document.querySelector('#character-progress');
+const characterRemaining = document.querySelector('#character-remaining');
+const imageBadge = document.querySelector('#image-badge');
 editor.querySelector('.composer-avatar').textContent = Array.from(sampleAuthor.name)[0];
+
+function showComposerPanel(panel) {
+  aiPanel.hidden = panel !== aiPanel;
+  slotPanel.hidden = panel !== slotPanel;
+  aiToggle.setAttribute('aria-expanded', String(!aiPanel.hidden));
+  slotToggle.setAttribute('aria-expanded', String(!slotPanel.hidden));
+  scheduleButton.setAttribute('aria-expanded', String(!slotPanel.hidden));
+  panel?.scrollIntoView({ block: 'nearest' });
+}
+
+aiToggle.addEventListener('click', () => showComposerPanel(aiPanel.hidden ? aiPanel : null));
+for (const button of [slotToggle, scheduleButton]) {
+  button.addEventListener('click', () => showComposerPanel(slotPanel.hidden ? slotPanel : null));
+}
+document.querySelector('#clear-schedule').addEventListener('click', () => {
+  const now = [...editor.querySelectorAll('input[name="slot"]')].find(input => input.value === '');
+  if (now) now.checked = true;
+  updateComposer();
+  slotToggle.focus({ preventScroll: true });
+});
+
+function updateCharacterRing() {
+  const limit = 140;
+  const remaining = limit - Array.from(copy.value).length;
+  const progress = Math.min(100, (limit - remaining) / limit * 100);
+  characterProgress.setAttribute('stroke-dasharray', progress + ' 100');
+  characterRing.classList.toggle('is-near', remaining >= 0 && remaining < 20);
+  characterRing.classList.toggle('is-over', remaining < 0);
+  characterRemaining.textContent = remaining < 20 ? remaining : '';
+  characterRing.setAttribute('aria-label', remaining < 0 ? -remaining + '字超過' : '残り' + remaining + '字');
+}
 
 function resizeCopy() {
   copy.style.height = 'auto';
@@ -1325,7 +1366,11 @@ function resizeCopy() {
 function updateComposer() {
   const mode = editing.isReply ? editor.elements.replyMode.value : 'post';
   for (const button of primaryButtons) button.hidden = button.value !== mode;
-  primaryButtons[0].firstElementChild.textContent = editor.elements.slot.value ? '予約する' : 'ポストする';
+  const slot = editor.elements.slot.value;
+  primaryButtons[0].firstElementChild.textContent = slot ? '予約する' : 'ポストする';
+  slotToggle.hidden = editing.isReply;
+  schedule.hidden = editing.isReply || !slot;
+  scheduleButton.textContent = slot ? '🗓 ' + slot + ' に予約' : '';
 
   composerThread.hidden = mode !== 'reply';
   composerQuote.hidden = mode !== 'quote';
@@ -1424,8 +1469,10 @@ document.addEventListener('click', async event => {
     }
     copy.value = post.text;
     copy.setCustomValidity('');
+    updateCharacterRing();
     renderPostCheck(editing.origin);
     renderSlots(post.slot || '');
+    showComposerPanel(null);
     updateComposer();
     resetImageEditor(post);
     document.body.classList.add('composer-open');
@@ -1455,6 +1502,7 @@ main.addEventListener('keydown', event => {
 
 copy.addEventListener('input', () => {
   resizeCopy();
+  updateCharacterRing();
   copy.setCustomValidity('');
   pendingPublish = null;
   renderPostCheck(editing?.origin);
@@ -1655,6 +1703,8 @@ function imageNotice(message) {
 function renderImageEditor() {
   const { images, controller } = imageDraft;
   document.querySelector('#image-count').textContent = images.length + '/' + MAX_IMAGES + '枚';
+  imageBadge.textContent = images.length;
+  imageBadge.hidden = !images.length;
   imageList.replaceChildren(...images.map((image, index) => {
     const thumb = document.createElement('div');
     thumb.className = 'image-thumb';
@@ -1842,6 +1892,7 @@ document.addEventListener('paste', event => {
 });
 sheet.addEventListener('close', () => {
   if (sheet.open) return;
+  showComposerPanel(null);
   document.body.classList.remove('composer-open');
   imageDraft?.controller?.abort();
   imageDraft = null;
