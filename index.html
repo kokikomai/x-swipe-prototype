@@ -11,7 +11,10 @@
   <title>スワイプ投稿</title>
 </head>
 <body>
-  <header><h1>スワイプ投稿</h1></header>
+  <header>
+    <h1>スワイプ投稿</h1>
+    <div id="category-filter" class="category-filter" role="group" aria-label="候補のカテゴリー" hidden></div>
+  </header>
   <main id="main"></main>
   <nav id="nav" aria-label="メインナビゲーション">
     <button type="button" data-tab="candidates" aria-current="page">
@@ -37,6 +40,10 @@
           <label><input type="radio" name="slot" value="12:15"><span>12:15</span></label>
           <label><input type="radio" name="slot" value="20:30"><span>20:30</span></label>
         </div>
+      </fieldset>
+      <fieldset>
+        <legend>カテゴリー</legend>
+        <div id="category-options" class="slots category-options"></div>
       </fieldset>
       <div class="edit-actions">
         <button type="submit" class="publish" value="post">保存して投稿</button>

@@ -15,6 +15,9 @@ const drafts = [
   [3, '渋谷に移ってから、打ち合わせが終わった後の立ち話で意思決定することが増えた。いい椅子より、立ち止まれる余白にお金を使ってよかった。'],
 ];
 
+const categories = ['AI活用', '経営', '営業', '投資', '日常'];
+const themeCategories = ['経営', 'AI活用', '投資', '日常', '経営', '営業'];
+
 const templates = [
   [['今週のLevelaは、前から続けていた会議を一つ減ら', '議題は先に文章で共有する'], ['Levelaの定例で決めることを一つに絞りま', '報告は先に読んでおく形にした']],
   [['AIに任せた仕事を、人が確認する順番から見直', '根拠と結論が同じ画面にあると確認しやすい'], ['AIの部下に、どこで僕を呼ぶかまで伝えま', '確認が必要な判断を先に決めておく']],
@@ -43,7 +46,10 @@ const undoButton = document.querySelector('#undo');
 const sheet = document.querySelector('#sheet');
 const editor = document.querySelector('#editor');
 const copy = document.querySelector('#copy');
+const categoryFilter = document.querySelector('#category-filter');
+let selectedCategory = '';
 let tab = 'candidates';
+
 let state;
 let openRow;
 let gesture;
@@ -54,11 +60,18 @@ let toastTimer;
 let scheduleTimer;
 let saveQueue = Promise.resolve();
 
+categoryFilter.innerHTML = ['', ...categories].map(category =>
+  '<button type="button" data-category="' + category + '" aria-pressed="false">' + (category || 'すべて') + '</button>'
+).join('');
+document.querySelector('#category-options').innerHTML = categories.map(category =>
+  '<label><input type="radio" name="category" value="' + category + '" required><span>' + category + '</span></label>'
+).join('');
+
 function initialState() {
   return {
     version: 2,
     serial: 0,
-    candidates: drafts.map(([theme, text, quote], id) => ({ id: 'draft-' + id, theme, text, quote })),
+    candidates: drafts.map(([theme, text, quote], id) => ({ id: 'draft-' + id, theme, text, quote, category: themeCategories[theme] })),
     posted: [],
     edits: [],
   };
@@ -69,10 +82,35 @@ function isV2(value) {
     && ['candidates', 'posted', 'edits'].every(field => Array.isArray(value[field]));
 }
 
-function save() {
+function inferCategory(post) {
+  const draft = /^draft-(0|[1-9][0-9]*)$/.exec(post.id);
+  const theme = (draft && drafts[Number(draft[1])]) ? drafts[Number(draft[1])][0] : post.theme;
+  if (Number.isInteger(theme) && theme >= 0 && theme < themeCategories.length) return themeCategories[theme];
+  if (/AI/i.test(post.text)) return 'AI活用';
+  if (/自動売買|FX|検証|投資/i.test(post.text)) return '投資';
+  if (/営業|商談/.test(post.text)) return '営業';
+  if (/採用|Levela|経営|会議|定例/i.test(post.text)) return '経営';
+  return '日常';
+}
+
+function migrateCategories(value) {
+  let changed = false;
+  function visit(item) {
+    if (!item || typeof item !== 'object') return;
+    if (typeof item.id === 'string' && typeof item.text === 'string' && !categories.includes(item.category)) {
+      item.category = inferCategory(item);
+      changed = true;
+    }
+    for (const child of Object.values(item)) visit(child);
+  }
+  visit(value);
+  return changed;
+}
+
+function save(syncServer = useServer) {
   const body = JSON.stringify(state);
   try { localStorage.setItem(key, body); } catch { /* Server storage is still available. */ }
-  if (!useServer) return;
+  if (!syncServer) return;
   saveQueue = saveQueue.then(async () => {
     const response = await fetch('/api/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
@@ -87,6 +125,10 @@ function escapeHTML(value) {
   })[char]);
 }
 
+function categoryTag(category) {
+  return '<span class="category-tag category-' + categories.indexOf(category) + '">' + category + '</span>';
+}
+
 function rowHTML(post) {
   const quote = post.quote ? '<blockquote class="quote"><div class="byline"><strong>'
     + escapeHTML(post.quote[0]) + '</strong><span class="handle">@' + escapeHTML(post.quote[1])
@@ -97,7 +139,7 @@ function rowHTML(post) {
     + '<div class="reveal reveal-right" inert><button type="button" class="reject" data-action="reject">ボツ</button></div>'
     + '<div class="row-fg" tabindex="0"><span class="avatar" aria-hidden="true">康</span>'
     + '<div class="post-body"><div class="byline"><strong>康樹</strong><span class="handle">@koki_komai</span></div>'
-    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + quote + '</div></div></article>';
+    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + categoryTag(post.category) + quote + '</div></div></article>';
 }
 
 function length(text) {
@@ -133,6 +175,10 @@ function learning() {
   const accepted = state.posted.map(({ post }) => ({
     theme: post.theme, length: length(post.text), endings: endingCounts(post.text), removed: [], weight: 1,
   }));
+  const adopted = new Map(categories.map(category => [category, 0]));
+  for (const { post } of state.posted) {
+    adopted.set(post.category, adopted.get(post.category) + 1);
+  }
   const samples = [...accepted, ...edited];
   const scores = new Map();
   const themes = new Map();
@@ -148,6 +194,7 @@ function learning() {
     for (const term of sample.removed) scores.set(term, (scores.get(term) || 0) - 2);
   }
   return {
+    adopted,
     average: totalWeight ? Math.round(totalLength / totalWeight) : 0,
     endings: [...scores].filter(([, score]) => score > 0).sort((a, b) => b[1] - a[1]).map(([term]) => term),
     themes: [...themes].sort((a, b) => b[1] - a[1]).map(([theme]) => theme),
@@ -156,11 +203,19 @@ function learning() {
 
 function render() {
   closeRow();
+  categoryFilter.hidden = tab !== 'candidates';
+  for (const button of categoryFilter.children) {
+    button.setAttribute('aria-pressed', button.dataset.category === selectedCategory);
+  }
   if (tab === 'candidates') {
-    main.innerHTML = state.candidates.map(rowHTML).join('') || '<p class="empty">候補はありません</p>';
+    const posts = selectedCategory
+      ? state.candidates.filter(post => post.category === selectedCategory)
+      : state.candidates;
+    main.innerHTML = posts.map(rowHTML).join('') || '<p class="empty">'
+      + (selectedCategory ? 'このカテゴリーの候補はありません' : '候補はありません') + '</p>';
   } else if (tab === 'posted') {
     const posts = state.posted.filter(entry => entry.at <= Date.now()).slice().reverse();
-    main.innerHTML = posts.map(({ post }) => '<p class="posted">' + escapeHTML(post.text) + '</p>').join('')
+    main.innerHTML = posts.map(({ post }) => '<article class="posted"><p>' + escapeHTML(post.text) + '</p>' + categoryTag(post.category) + '</article>').join('')
       || '<p class="empty">投稿済みの本文はありません</p>';
   } else {
     const rules = learning();
@@ -168,7 +223,12 @@ function render() {
       ? '<p>よく使う語尾は' + (rules.endings.length ? '「' + escapeHTML(rules.endings.slice(0, 3).join('」「')) + '」です。' : 'まだ見つかっていません。')
         + '</p><p>本文は平均' + rules.average + '文字です。</p>'
       : '<p>投稿したり本文を直したりすると、語尾や文字数の好みがここに表示されます。</p>';
-    main.innerHTML = '<section class="learn">' + summary
+    const mostAdopted = Math.max(...rules.adopted.values());
+    const favorites = categories.filter(category => rules.adopted.get(category) === mostAdopted);
+    const adoption = mostAdopted
+      ? 'よく採用しているのは「' + favorites.join('」「') + '」です。'
+      : '投稿すると、よく採用するカテゴリーがここに表示されます。';
+    main.innerHTML = '<section class="learn">' + summary + '<p>' + adoption + '</p>'
       + '<button type="button" class="publish" data-action="generate">学習を反映して新しい案を3本つくる</button></section>';
   }
 }
@@ -185,13 +245,24 @@ function switchTab(next) {
 
 function generate() {
   const rules = learning();
-  const [preferred] = rules.themes;
-  const topics = [...new Set([...rules.themes, ...templates.keys()])].filter(theme => theme !== preferred);
   const generation = state.serial++;
+  const rotation = generation % templates.length;
+  const themes = [...templates.keys()];
+  const rotated = [...themes.slice(rotation), ...themes.slice(0, rotation)];
+  const topics = [...new Set([...rules.themes.filter(theme => themes.includes(theme)), ...rotated])];
+  topics.sort((a, b) => rules.adopted.get(themeCategories[b]) - rules.adopted.get(themeCategories[a]));
+  // Use three distinct categories while giving the most adopted categories priority.
+  const seen = new Set();
+  const categoryTopics = topics.filter(theme => {
+    const category = themeCategories[theme];
+    if (seen.has(category)) return false;
+    seen.add(category);
+    return true;
+  });
   const target = rules.average || 65;
   const ending = rules.endings[0];
   const posts = Array.from({ length: 3 }, (_, index) => {
-    const theme = preferred !== undefined && index === 0 ? preferred : topics[(generation + index) % topics.length];
+    const theme = categoryTopics[index];
     const [stem, detail] = templates[theme][(generation + index) % templates[theme].length];
     const plain = stem.replace(/絞りま$/, '絞っ').replace(/聞きま$/, '聞い')
       .replace(/([めえれ])ま$/, '$1').replace(/(減ら|見直|出し直|考え直|移|書き出)$/, '$1し') + 'た。';
@@ -201,7 +272,7 @@ function generate() {
     const options = [first + last, first + detail + '。' + last,
       first + detail + '。次に試すことも、その場で一つ決めた。' + last];
     const text = options.sort((a, b) => Math.abs(length(a) - target) - Math.abs(length(b) - target))[0];
-    return { id: 'generated-' + generation + '-' + index, theme, text };
+    return { id: 'generated-' + generation + '-' + index, theme, text, category: themeCategories[theme] };
   });
   state.candidates.unshift(...posts);
   save();
@@ -380,6 +451,11 @@ document.addEventListener('click', event => {
   const row = event.target.closest('.row');
   if (!action || row !== openRow?.row) closeRow();
   if (button?.dataset.tab) switchTab(button.dataset.tab);
+  if (button?.parentElement === categoryFilter && button.dataset.category !== selectedCategory) {
+    selectedCategory = button.dataset.category;
+    render();
+    window.scrollTo(0, 0);
+  }
   if (action === 'generate') generate();
   if (!row || !action || row.inert) return;
   const index = state.candidates.findIndex(post => post.id === row.dataset.id);
@@ -391,6 +467,7 @@ document.addEventListener('click', event => {
     copy.value = post.text;
     copy.setCustomValidity('');
     editor.elements.slot.value = post.slot || '';
+    editor.elements.category.value = post.category;
     sheet.showModal();
   } else {
     decide(row, action, post, index);
@@ -425,7 +502,7 @@ editor.addEventListener('submit', event => {
   const index = state.candidates.findIndex(post => post.id === editing);
   if (index < 0) return sheet.close();
   const before = state.candidates[index];
-  const after = { ...before, text, slot: editor.elements.slot.value };
+  const after = { ...before, text, slot: editor.elements.slot.value, category: editor.elements.category.value };
   recordEdit(before.text, after.text, after.theme);
   state.candidates[index] = after;
   sheet.close();
@@ -465,6 +542,7 @@ async function init() {
       } catch { /* Start with the bundled candidates. */ }
     }
     state ??= initialState();
+    if (migrateCategories(state)) save(useServer && state !== local);
   }
   switchTab(tab);
   refreshSchedule();
