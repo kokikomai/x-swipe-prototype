@@ -1041,17 +1041,37 @@ function parseResearchImport(value, isJson) {
 }
 
 function buildResearchTemplate(item, rules) {
-  const summary = item.summaryJa.replace(/\s+/g, ' ').trim();
   const guides = {
-    polite: '私自身の体験を振り返ります。［ここに自分の体験を一言］\nこの話について、私はこう考えます。［自分の意見と、その理由を一言］',
-    casual: '自分のときはどうだったかな。［ここに自分の体験を一言］\n自分はこう思う。［自分の意見と、その理由を一言］',
-    memo: '体験：［自分の例を一言］\n意見：［感じたことと理由］\n次に試すこと：［具体的な行動を一つ］',
+    polite: [
+      '注目した点は、［話の要点］です。',
+      'この話の背景には、［起きたことや注目される理由］があります。',
+      '私自身の体験を振り返ると、［場面とそこで起きたこと］がありました。',
+      '私は［自分の意見と、その理由］と考えています。',
+      'この話から持ち帰りたいのは、［学びや次に試したいこと］です。',
+    ],
+    casual: [
+      '気になったのは、［話の要点］。',
+      'そもそも、［どうしてこの話が出てきたか］。',
+      '自分にも、［似た場面で経験したこと］があった。',
+      '自分はこう思う。［意見と、そう思う理由］',
+      'ここから持ち帰りたいのは、［学びや次にやりたいこと］。',
+    ],
+    memo: [
+      '要点：［注目したこと］',
+      '背景：［経緯や理由］',
+      '体験：［場面と起きたこと］',
+      '意見：［感じたことと理由］',
+      'まとめ：［学びや次に試すこと］',
+    ],
   };
-  const guide = guides[rules?.style?.mode] ?? '［ここに自分の体験を一言。どんな場面で、何が起きたか］\n自分の意見：［どう受け止めたか、そう考える理由も一言］';
-  const topic = [...summary];
-  const limit = 140 - length(guide) - 4;
-  const lines = topic.length > limit ? topic.slice(0, limit - 1).join('') + '…' : summary;
-  let draft = '「' + lines + '」\n\n' + guide;
+  const guide = guides[rules?.style?.mode] ?? [
+    '心に留まったこと：［元の話の要点］',
+    'その背景：［経緯や、なぜ今気になるのか］',
+    '自分の体験：［どんな場面で、何が起きたか］',
+    'そこから考えたこと：［意見とその理由］',
+    '最後に伝えたいこと：［学びや次に試したいこと］',
+  ];
+  let draft = ['「' + item.summaryJa.trim() + '」', ...guide].join('\n\n');
   const words = rules?.ngWords?.enabled ? rules.ngWords.words.filter(word => word.trim()) : [];
   // Removing one word can join adjacent text into another blocked word.
   let previous;
@@ -1067,13 +1087,14 @@ function buildResearchPrompt(item, rules) {
     auto: '自然な日本語で、話題に合う語り口',
     polite: 'です・ます調',
     casual: 'くだけた話し言葉',
-    memo: '短いメモ風',
+    memo: 'メモ風',
     mix: '丁寧な表現とくだけた表現を自然にまぜる',
   };
   const words = rules.ngWords.enabled ? rules.ngWords.words.filter(word => word.trim()) : [];
   return {
     system: [
-      '元ネタの単なる翻訳・紹介ではなく、書き手自身の体験や意見を引き出すオリジナルな日本語のXポスト案を1本、140字前後で作ってください。',
+      '元ネタの単なる翻訳・紹介ではなく、書き手自身の体験や意見を引き出すオリジナルな日本語のXポスト案を1本作ってください。',
+      '文字数に縛られず、伝えたい内容に合わせて自然な長さ（短い一言から、300〜600字以上の長文まで）で書いてください。必要なら改行や段落を使って構いません。',
       '文体：' + styles[rules.style.mode],
       '次の言葉は使わない：' + (words.length ? words.join('、') : '指定なし'),
       '書き手の体験は作り話で補わず、書き足す余地として【 】で1か所だけ穴埋めを残しても構いません。',
@@ -1092,14 +1113,15 @@ async function requestResearchDraft(settings, prompt) {
   if (openai) headers.Authorization = 'Bearer ' + settings.key;
   else headers['x-goog-api-key'] = settings.key;
   const body = openai ? {
-    model, temperature: 0.8,
+    model, temperature: 0.8, max_tokens: 2000,
     messages: [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }],
   } : {
+    generationConfig: { maxOutputTokens: 2000, temperature: 0.8, thinkingConfig: { thinkingBudget: 0 } },
     systemInstruction: { parts: [{ text: prompt.system }] },
     contents: [{ role: 'user', parts: [{ text: prompt.user }] }],
   };
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const timeout = setTimeout(() => controller.abort(), 45000);
   try {
     const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
     if (!response.ok) throw new Error('Draft request failed');
@@ -1435,6 +1457,23 @@ function generateTexts(template, ending, target, tone = 'auto') {
   return options.sort((a, b) => Math.abs(length(a) - target) - Math.abs(length(b) - target));
 }
 
+function generateLongText([plain, polite, detail, long], tone) {
+  if (long?.trim()) return long;
+  const opening = tone === 'polite' ? polite : plain;
+  const point = tone === 'polite' ? '「' + detail + '」と考えています。' : detail + '。';
+  return [
+    opening,
+    tone === 'polite'
+      ? '普段の判断を振り返ると、何を大事にするかは、実際に迷った場面で見えてきます。'
+      : '普段の判断を振り返ると、何を大事にしているかは、実際に迷った場面で見えてくる。',
+    point + '［そう考えるようになった理由や、考えが変わったきっかけ］',
+    '［具体的な場面を一つ。どんな状況で、何を試し、どんな変化や気づきがあったか］',
+    tone === 'polite'
+      ? 'そのとき何を考えて決めたかを覚えておくと、次に似た状況に出会ったときにも生かせます。'
+      : 'そのとき何を考えて決めたかを覚えておくと、次に似た状況に出会ったときにも生かせる。',
+  ].join('\n\n');
+}
+
 function generate() {
   const rules = learning();
   const generation = state.serial++;
@@ -1456,15 +1495,21 @@ function generate() {
       Number(usedCategories.has(themeCategories[a])) - Number(usedCategories.has(themeCategories[b]))
       || Number(usedThemes.has(a)) - Number(usedThemes.has(b)));
     let next;
-    for (const theme of orderedTopics) {
-      const variants = templates[theme];
-      const start = (generation + posts.length) % variants.length;
-      for (const template of [...variants.slice(start), ...variants.slice(0, start)]) {
-        const text = generateTexts(template, ending, target, tone).find(text =>
-          !seenTexts.has(text) && !window.checkPost(text, state.rules).errors.length);
-        if (!text) continue;
-        next = { theme, text, category: themeCategories[theme] };
-        break;
+    // Search every topic for an eligible long draft before falling back to the usual options.
+    for (const preferLong of posts.length === 0 ? [true, false] : [false]) {
+      for (const theme of orderedTopics) {
+        const variants = templates[theme];
+        const start = (generation + posts.length) % variants.length;
+        for (const template of [...variants.slice(start), ...variants.slice(0, start)]) {
+          const options = preferLong
+            ? [generateLongText(template, tone)] : generateTexts(template, ending, target, tone);
+          const text = options.find(text =>
+            !seenTexts.has(text) && !window.checkPost(text, state.rules).errors.length);
+          if (!text) continue;
+          next = { theme, text, category: themeCategories[theme] };
+          break;
+        }
+        if (next) break;
       }
       if (next) break;
     }
@@ -2062,7 +2107,7 @@ const aiStorage = 'xswipe_ai';
 const openAIURL = 'https://api.openai.com/v1/images/generations';
 const geminiURL = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const textModels = { openai: 'gpt-4.1-mini', gemini: 'gemini-2.5-flash' };
-window.__xswipeTest = { buildResearchPrompt, requestResearchDraft };
+window.__xswipeTest = { buildResearchPrompt, buildResearchTemplate, requestResearchDraft, generate, generateTexts };
 const geminiGenerationURL = /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/[^/?#]+:generateContent$/;
 const aiModels = {
   openai: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst',
