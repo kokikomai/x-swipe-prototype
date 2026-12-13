@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script defer src="./brain-data.js"></script>
+  <script defer src="./sample-profile.js"></script>
   <script defer src="./app.js"></script>
   <title>スワイプ投稿</title>
 </head>
@@ -53,12 +54,7 @@
       </fieldset>
       <fieldset>
         <legend>予約時刻</legend>
-        <div class="slots">
-          <label><input type="radio" name="slot" value="" checked><span>今すぐ</span></label>
-          <label><input type="radio" name="slot" value="7:30"><span>7:30</span></label>
-          <label><input type="radio" name="slot" value="12:15"><span>12:15</span></label>
-          <label><input type="radio" name="slot" value="20:30"><span>20:30</span></label>
-        </div>
+        <div class="slots" id="slot-options"></div>
       </fieldset>
       <fieldset class="image-editor">
         <legend>画像</legend>

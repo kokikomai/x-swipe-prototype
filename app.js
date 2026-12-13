@@ -1,22 +1,10 @@
 'use strict';
 
-const drafts = [
-  [1, 'AIの部下だけで事業を回す実験をしてる。最初につまずいたのはAIの性能じゃなく、僕が何を任せたいのか言語化できてなかったこと。'],
-  [2, '本物の過去12年のデータで検証した。FX自動売買は100万→55万、ニュース自動買いは100万→11万、持ちっぱなしは100万→287万。「放置で儲かる」の売り文句は、僕の検証では詐欺だった。', ['相場のメモ帳', 'market_note', '毎月の成績が良くても、12年持たせると結果はどう変わるんだろう。']],
-  [0, 'Levelaで新しい施策を始める前に、今週やめる仕事を一つ決める。空き時間がないのに新しいことを始めても、結局どれも中途半端になる。'],
-  [5, '営業力は、人の行動や思考を誘導するコミュニケーション能力だと思う。押し切るんじゃなくて、相手が自分で次の一歩を決められる状態をつくる。', ['商談のふり返り', 'sales_log', '話す量を半分にしたら、相手から次の打ち合わせの日程を提案された。']],
-  [3, '渋谷の新オフィス、まずホワイトボードを置いた。席の数より、その場で図を書いて話を決められる場所を増やしたかった。'],
-  [4, '採用では成功談より、一度うまくいかなかった仕事を聞く。何を見落として、次に何を変えたか。そこに普段の仕事の仕方が出る。'],
-  [1, 'AIに仕事を振るときは、納品物の見本を一つ渡す。指示を十行足すより、「この粒度で頼む」の一枚でだいぶ手戻りが減った。', ['チーム運営メモ', 'team_notes', '依頼文を書く前に成果物の見本を探すようにしたら、レビューが早くなった。']],
-  [2, '自動売買の検証で一番見たかったのは利益じゃなく、連敗に何ヶ月耐える必要があるか。途中で手を止めるなら、最後のグラフは自分の成績にならない。'],
-  [0, '今週からLevelaの定例は、数字が動いた理由から話す。数字を読み上げるだけなら事前に見ればいい。集まる時間は次に何を変えるかに使う。'],
-  [4, '採用面談で「何でもやります」より、今すぐ任せてほしい仕事を一つ挙げてくれる人に興味がある。入社後の会話が想像できるから。', ['採用日誌', 'hire_diary', '面談の最後に「初日にぜひやりたいこと」を聞いてみた。']],
-  [5, '商談の最後は「検討してください」で終えない。誰がいつ何を確認すれば判断できるか、一緒に書き出す。そこまでやると双方が楽になる。'],
-  [3, '渋谷に移ってから、打ち合わせが終わった後の立ち話で意思決定することが増えた。いい椅子より、立ち止まれる余白にお金を使ってよかった。'],
-];
+const { author: sampleAuthor, postRules, samples } = window.SAMPLE_PROFILE;
+const { drafts, themeCategories, templates, completions } = samples;
 
 const brainData = window.KOKI_BRAIN;
-const brainVersion = 1;
+const brainVersion = 2;
 const sourceTypes = { youtube: 'YouTube', appearance: '出演動画', interview: '記事', x: 'X' };
 const watchTypes = { youtube: 'YouTube', x: 'X', keyword: 'キーワード', web: 'Webサイト' };
 const frequencies = ['毎日1回', '週2回', '手動のみ'];
@@ -32,25 +20,11 @@ let sourceFilter = '';
 let checkingBrain = false;
 
 const categories = ['AI活用', '経営', '営業', '投資', '日常'];
-const themeCategories = ['経営', 'AI活用', '投資', '日常', '経営', '営業'];
-
-const templates = [
-  [['今週のLevelaは、前から続けていた会議を一つ減ら', '議題は先に文章で共有する'], ['Levelaの定例で決めることを一つに絞りま', '報告は先に読んでおく形にした']],
-  [['AIに任せた仕事を、人が確認する順番から見直', '根拠と結論が同じ画面にあると確認しやすい'], ['AIの部下に、どこで僕を呼ぶかまで伝えま', '確認が必要な判断を先に決めておく']],
-  [['自動売買の検証結果を、手数料込みで出し直', '12年分を並べると、勝った月だけでは見えない差が出る'], ['自動売買の検証では、最大の損失も表に入れま', '途中で続けられなくなると、最終成績に意味がない']],
-  [['渋谷の新オフィスで、空いていた壁を打ち合わせに使い始めま', '図を残しておくと、翌日の議論が早い'], ['渋谷のオフィスで、短い相談の場を入口の近くに移', '席に戻る前に話ができると、返事が早い']],
-  [['採用面談で、最近うまくいかなかった仕事を聞きま', '次の一手に、その人の考え方が出る'], ['採用面談の質問を、入社後に頼む仕事から考え直', '扱う課題を具体的に話すと、候補者からの質問も変わる']],
-  [['商談の最後に、誰が次に動くかを書き出', '行動が決まるところまでが営業の仕事だと思う'], ['営業の振り返りで、相手が何を持ち帰ったかを聞きま', 'こちらが何を話したかより、次の行動を知りたい']],
-];
-const completions = {
-  'した': '次に試すことを決めた。', 'だ': '今週の方針だ。', 'です': '今週の方針です。',
-  'ます': '来週も確認します。', 'ました': 'そのまま続けることにしました。',
-  'でした': '今週の試みでした。', 'よ': '続けるかは結果で決めるよ。', 'ね': '結果を見て決めたいね。',
-};
-
 
 const key = 'xswipe_v2';
 const MAX_IMAGES = 20;
+const slotTime = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const styleModes = ['auto', 'polite', 'casual', 'memo', 'mix'];
 // The Node server (server.js on port 3200) is the only host with /api/state.
 // On static hosts (GitHub Pages etc.) skip /api calls and use localStorage only.
 const useServer = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '3200';
@@ -63,6 +37,7 @@ const toast = document.querySelector('#toast');
 const undoButton = document.querySelector('#undo');
 const sheet = document.querySelector('#sheet');
 const editor = document.querySelector('#editor');
+const slotOptions = document.querySelector('#slot-options');
 const replyMode = document.querySelector('#reply-mode');
 const copy = document.querySelector('#copy');
 const categoryFilter = document.querySelector('#category-filter');
@@ -110,59 +85,108 @@ function initialBrain() {
   };
 }
 
+// Hashes of the bundled v9 text, in seed order.
+const oldPostHashes = [
+  '76b35169', '60bd181', 'cfe956fe', 'e1f13c4c', '8b247999', '1f340966', '118986ff', '1edbedfd',
+  'f99aae5d', '5ed9a200', 'b9c7fd76', 'c326aa03', '81f20c0', '7a0c66b9', 'bc3324e5',
+];
+const oldDraftHashes = [
+  '54bb110c', '6397950d', 'c6040261', '9bccf04', '912f0366', 'f1609e73',
+  '7f5af66f', '677619a9', '2f0fc2f', '1632c05b', '727b57ee', '859464b1',
+];
+const oldReplyHashes = [
+  '6e7c51ac', '81644462', '84ba1ec7', 'a498f9b0', 'c47d1a9a', '13d04ba4', 'fdc8aac6', 'e2bb0224',
+];
+
+function textHash(text) {
+  let hash = 5381;
+  for (let index = 0; index < text.length; index++) {
+    hash = (Math.imul(hash, 33) ^ text.charCodeAt(index)) >>> 0;
+  }
+  return hash.toString(16);
+}
+
+function hasAttachments(post) {
+  return post.media || post.images?.length;
+}
+
 function migrateBrain(value) {
-  if (value.brainVersion === brainVersion) return false;
-  const ids = new Set([...value.candidates, ...value.posted.map(entry => entry.post)].map(post => post.id));
-  value.candidates = [
-    ...initialBrainPosts().filter(post => !ids.has(post.id)),
-    ...value.candidates.filter(post => {
-      const match = /^draft-(0|[1-9][0-9]*)$/.exec(post.id);
-      const draft = match && drafts[Number(match[1])];
-      // The v4 editor always writes a slot, even when set to immediate.
-      return !draft || post.text !== draft[1] || post.media || post.images?.length || post.slot !== undefined
-        || post.category !== themeCategories[draft[0]];
-    }),
-  ];
+  if (value.brainVersion >= brainVersion) return false;
+  const seededPosts = initialBrainPosts();
+  if (value.brainVersion !== 1) {
+    const ids = new Set([...value.candidates, ...value.posted.map(entry => entry.post)].map(post => post.id));
+    value.candidates = [
+      ...seededPosts.filter(post => !ids.has(post.id)),
+      ...value.candidates.filter(post => {
+        const match = /^draft-(0|[1-9][0-9]*)$/.exec(post.id);
+        const index = match && Number(match[1]);
+        const draft = match && drafts[index];
+        // The v4 editor always writes a slot, even when set to immediate.
+        return !draft || textHash(post.text) !== oldDraftHashes[index] || hasAttachments(post)
+          || post.slot !== undefined || post.category !== themeCategories[draft[0]];
+      }),
+    ];
+  }
+
+  const previousPosts = new Map(seededPosts.map(({ id, text }, index) => [id, [oldPostHashes[index], text]]));
+  drafts.forEach(([, text], index) => previousPosts.set('draft-' + index, [oldDraftHashes[index], text]));
+  for (const post of value.candidates) {
+    // A slot on a candidate marks an edit even if its text stayed the same.
+    if (hasAttachments(post) || post.slot !== undefined) continue;
+    const seed = previousPosts.get(post.id);
+    if (seed && textHash(post.text) === seed[0]) post.text = seed[1];
+  }
+
+  if (Array.isArray(value.replies)) {
+    for (const reply of value.replies) {
+      if (hasAttachments(reply)) continue;
+      const { kind, handle, target, text } = reply;
+      const index = oldReplyHashes.indexOf(textHash(JSON.stringify([kind, handle, target, text])));
+      if (index !== -1) {
+        const seed = samples.initialReplies[index];
+        reply.target = seed[4];
+        reply.text = seed[5];
+      }
+    }
+  }
+
   value.brainVersion = brainVersion;
   value.brain = { ...initialBrain(), ...value.brain };
   return true;
 }
 
+function normalizeRules(rules) {
+  if (rules === undefined) return structuredClone(postRules);
+  const words = rules?.ngWords?.words;
+  const checks = rules?.checks;
+  const style = rules?.style;
+  const slots = rules?.slots;
+  return {
+    ngWords: {
+      enabled: rules?.ngWords?.enabled === true,
+      words: Array.isArray(words) ? words.filter(word => typeof word === 'string'
+        && length(word) >= 1 && length(word) <= 30).slice(0, 200) : [],
+    },
+    checks: checks && typeof checks === 'object' && !Array.isArray(checks)
+      ? Object.fromEntries(Object.entries(checks).filter(([, enabled]) => typeof enabled === 'boolean')) : {},
+    style: {
+      mode: styleModes.includes(style?.mode) ? style.mode : 'auto',
+      note: typeof style?.note === 'string' ? [...style.note].slice(0, 200).join('') : '',
+    },
+    slots: Array.isArray(slots) ? [...new Set(slots.filter(slot => typeof slot === 'string'
+      && slotTime.test(slot)))].slice(0, 12) : [],
+  };
+}
+
+function migrateRules(value) {
+  const rules = normalizeRules(value.rules);
+  if (JSON.stringify(value.rules) === JSON.stringify(rules)) return false;
+  value.rules = rules;
+  return true;
+}
+
 function initialReplies() {
-  return [
-    ['reply', '商談メモのミナ', '@fable_sales_mina',
-      '営業でAIを使いたいんですが、最初にどの作業から試すといいですか？',
-      '20代のうちにAIと営業を経験して、課金してでも知見を貯める',
-      '僕なら商談後の振り返りから始めます。次に何を聞くか一緒に整理するだけでも、使いどころが見えてきます。'],
-    ['reply', '小さなチームのハル', '@fable_team_haru',
-      'やりたい人に手を挙げてもらって、誰も手を挙げなかった仕事はどうしてますか？',
-      '任せる仕事の中身を先に見せ、やりたい人に手を挙げてもらう',
-      'まず、何を任せたいのか伝わってるか見直します。それでも必要な仕事なら、期限や負担も含めて相談しますね。'],
-    ['reply', '練習中のソウ', '@fable_sales_sou',
-      '件数だけ追ってた時より、先輩に商談後の感想を聞くようになってから手応えがあります。',
-      '営業は量をこなしながら、仲間のフィードバックで質を上げる',
-      '振り返る相手がいると、次に試すことが見えますよね。量をやった分だけ、その違いにも気づきやすくなると思います。'],
-    ['reply', '現場ノートのユイ', '@fable_field_yui',
-      '専門家に大丈夫と言われていたなら、現場の違和感は誰が拾うんですか？',
-      '業務委託の運用を見直し、希望者の正社員化も含めて組織を直す',
-      '現場の実態を確認するのも、経営側の仕事やと思ってます。引っかかったことを言える場も含めて見直したいです。'],
-    ['quote', 'しごと帳のナギ', '@fable_work_nagi',
-      '買収に限らず、責任者が替わったときに取引先との関係を誰がつなげるかって大事だと思う。',
-      '会社を買うときは、事業を支える人が参画後も担える役割から見る',
-      'その視点は大事ですね。数字を作ってきた関係が誰に支えられてるか、引き継いだあとまで考えておきたいです。'],
-    ['quote', '家計ノートのトワ', '@fable_budget_towa',
-      '格上にお金を払うって、払える人ほど有利ってだけでは？',
-      '20代の自分に効いたのは、格上の人から学ぶ機会にお金を使うこと',
-      '使える金額には差がありますよね。僕の場合は、何を聞いてそのあと何を試すかを決めてから払った方が、学びが残りました。'],
-    ['quote', '夕方ノートのリツ', '@fable_evening_ritsu',
-      '寄付の話で、受け入れてくれたスタッフへの感謝まで書いてあったのが印象に残った。',
-      '育った児童養護施設へ会社として寄付し、若者の未来にお金を回す',
-      '読んでくれてありがとうございます。会社で続けていくなら、普段の仕事を支えてくれてる人への感謝は忘れたくないです。'],
-    ['quote', '週報を書くアオ', '@fable_weekly_ao',
-      '社長がまず動くという話、目標を掲げる会議の最後に「今週、自分がやること」まで決めると現場でも使えそう。',
-      '大きな目標を掲げるなら、まず社長がその言葉にふさわしい行動をする',
-      '今週やることまで落とすの、いいですね。自分が何をやったか、次の週に話せるところまでやりたいです。'],
-  ].map(([kind, author, handle, body, target, text]) => ({
+  return samples.initialReplies.map(([kind, author, handle, body, target, text]) => ({
     id: 'reaction-' + Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
     kind, author, handle, body, target, text, slot: '', images: [],
   }));
@@ -176,6 +200,7 @@ function initialState() {
     replies: initialReplies(),
     brainVersion,
     brain: initialBrain(),
+    rules: structuredClone(postRules),
     posted: [],
     edits: [],
   };
@@ -193,7 +218,7 @@ function inferCategory(post) {
   if (/AI/i.test(post.text)) return 'AI活用';
   if (/自動売買|FX|検証|投資/i.test(post.text)) return '投資';
   if (/営業|商談/.test(post.text)) return '営業';
-  if (/採用|Levela|経営|会議|定例/i.test(post.text)) return '経営';
+  if (/採用|募集|経営|会議|定例/i.test(post.text)) return '経営';
   return '日常';
 }
 
@@ -369,6 +394,12 @@ function postTags(post) {
     + '</div>';
 }
 
+function sampleByline() {
+  return '<span class="avatar" aria-hidden="true">' + escapeHTML(Array.from(sampleAuthor.name)[0])
+    + '</span><div class="post-body"><div class="byline"><strong>' + escapeHTML(sampleAuthor.name)
+    + '</strong><span class="handle">' + escapeHTML(sampleAuthor.handle) + '</span></div>';
+}
+
 function rowHTML(post) {
   const quote = post.quote ? '<blockquote class="quote"><div class="byline"><strong>'
     + escapeHTML(post.quote[0]) + '</strong><span class="handle">@' + escapeHTML(post.quote[1])
@@ -377,8 +408,7 @@ function rowHTML(post) {
     + '<div class="reveal reveal-left" inert><button type="button" class="publish" data-action="post">投稿</button>'
     + '<button type="button" class="edit" data-action="edit">編集</button></div>'
     + '<div class="reveal reveal-right" inert><button type="button" class="reject" data-action="reject">ボツ</button></div>'
-    + '<div class="row-fg" tabindex="0"><span class="avatar" aria-hidden="true">康</span>'
-    + '<div class="post-body"><div class="byline"><strong>康樹</strong><span class="handle">@koki_komai</span></div>'
+    + '<div class="row-fg" tabindex="0">' + sampleByline()
     + '<p class="copy">' + escapeHTML(post.text) + '</p>' + postTags(post) + attachmentHTML(post) + quote + '</div></div></article>';
 }
 
@@ -390,7 +420,7 @@ function originHTML(origin, kind) {
   return '<blockquote class="reply-origin"><div class="byline">' + (kind ? replyBadge(kind) : '')
     + '<strong>' + escapeHTML(origin.author) + '</strong><span class="handle">' + escapeHTML(origin.handle)
     + '</span></div><p class="copy">' + escapeHTML(origin.body) + '</p>'
-    + '<p class="reply-context">@koki_komai の『' + escapeHTML(origin.target) + '』へ</p></blockquote>';
+    + '<p class="reply-context">' + escapeHTML(sampleAuthor.handle) + ' の『' + escapeHTML(origin.target) + '』へ</p></blockquote>';
 }
 
 function replyActionHTML(kind, className) {
@@ -421,8 +451,7 @@ function replyRowHTML(post) {
     + '<div class="reveal reveal-right" inert>'
     + '<button type="button" class="reply-dismiss" data-action="dismiss" aria-label="返答案をボツにする">ボツ</button></div></div>'
     + '<div class="row-fg" tabindex="0">' + (isReply ? origin : '')
-    + '<div class="reply-draft"><span class="avatar" aria-hidden="true">康</span>'
-    + '<div class="post-body"><div class="byline"><strong>康樹</strong><span class="handle">@koki_komai</span></div>'
+    + '<div class="reply-draft">' + sampleByline()
     + (isReply ? '<p class="reply-context">返信先: ' + handle + '</p>' : '')
     + '<p class="copy">' + escapeHTML(post.text) + '</p>' + modeNote
     + attachmentHTML(post) + (isReply ? '' : origin) + '</div></div></div></article>';
@@ -783,6 +812,15 @@ function switchTab(next) {
   window.scrollTo(0, 0);
 }
 
+function generateText(template, ending, target) {
+  const [plain, polite, detail] = template;
+  const first = ['です', 'でした', 'ます', 'ました'].includes(ending) ? polite : plain;
+  const last = Object.hasOwn(completions, ending) ? completions[ending] : '';
+  const expanded = first + '\n\n' + detail + '。';
+  const options = last ? [first + '\n\n' + last, expanded + '\n\n' + last] : [first, expanded];
+  return options.sort((a, b) => Math.abs(length(a) - target) - Math.abs(length(b) - target))[0];
+}
+
 function generate() {
   const rules = learning();
   const generation = state.serial++;
@@ -803,15 +841,8 @@ function generate() {
   const ending = rules.endings[0];
   const posts = Array.from({ length: 3 }, (_, index) => {
     const theme = categoryTopics[index];
-    const [stem, detail] = templates[theme][(generation + index) % templates[theme].length];
-    const plain = stem.replace(/絞りま$/, '絞っ').replace(/聞きま$/, '聞い')
-      .replace(/([めえれ])ま$/, '$1').replace(/(減ら|見直|出し直|考え直|移|書き出)$/, '$1し') + 'た。';
-    const polite = stem + (stem.endsWith('ま') ? 'した。' : 'しました。');
-    const first = ['です', 'でした', 'ます', 'ました'].includes(ending) ? polite : plain;
-    const last = ending === 'した' ? 'その場で次の一手を決めた。' : ending === 'だった' ? '手応えのある試みだった。' : completions[ending] || '';
-    const options = [first + last, first + detail + '。' + last,
-      first + detail + '。次に試すことも、その場で一つ決めた。' + last];
-    const text = options.sort((a, b) => Math.abs(length(a) - target) - Math.abs(length(b) - target))[0];
+    const template = templates[theme][(generation + index) % templates[theme].length];
+    const text = generateText(template, ending, target);
     return { id: 'generated-' + generation + '-' + index, theme, text, category: themeCategories[theme] };
   });
   state.candidates.unshift(...posts);
@@ -927,6 +958,28 @@ function showToast(message, label, action) {
     undoImages = [];
     cleanMedia();
   }, 5000);
+}
+
+function renderSlots(selected) {
+  const minutes = time => {
+    const [hour, minute] = time.split(':').map(Number);
+    return hour * 60 + minute;
+  };
+  const slots = [...state.rules.slots].sort((a, b) => minutes(a) - minutes(b));
+  const options = [['', '今すぐ'], ...slots.map(slot => [slot, slot])];
+  if (selected && !slots.includes(selected)) options.push([selected, selected + '（前の予約）']);
+  slotOptions.replaceChildren(...options.map(([value, label]) => {
+    const option = document.createElement('label');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'slot';
+    radio.value = value;
+    radio.checked = value === selected;
+    const caption = document.createElement('span');
+    caption.textContent = label;
+    option.append(radio, caption);
+    return option;
+  }));
 }
 
 function nextTime(slot) {
@@ -1084,7 +1137,7 @@ document.addEventListener('click', async event => {
     editor.querySelector('[value="save"]').textContent = isReply ? '下書き保存' : '保存';
     copy.value = post.text;
     copy.setCustomValidity('');
-    editor.elements.slot.value = post.slot || '';
+    renderSlots(post.slot || '');
     resetImageEditor(post);
     sheet.showModal();
     sheet.scrollTop = 0;
@@ -1187,11 +1240,14 @@ async function init() {
     state ??= initialState();
     const categoriesChanged = migrateCategories(state);
     const brainChanged = migrateBrain(state);
+    const rulesChanged = migrateRules(state);
     const repliesChanged = !Array.isArray(state.replies);
     if (repliesChanged) state.replies = initialReplies();
     const imagesChanged = await restoreImages(state, useServer && state === local);
-    if (categoriesChanged || brainChanged || repliesChanged || imagesChanged || (loaded && state !== local)) {
-      await save(useServer && state !== local && (categoriesChanged || brainChanged || repliesChanged));
+    const migrationChanged = categoriesChanged || brainChanged || rulesChanged || repliesChanged;
+    if (migrationChanged || imagesChanged || (loaded && state !== local)) {
+      const syncMigration = rulesChanged || (state !== local && migrationChanged);
+      await save(useServer && syncMigration);
     }
   }
   switchTab(tab);
