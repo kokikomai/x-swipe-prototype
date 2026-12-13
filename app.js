@@ -40,6 +40,7 @@ const editor = document.querySelector('#editor');
 const slotOptions = document.querySelector('#slot-options');
 const replyMode = document.querySelector('#reply-mode');
 const copy = document.querySelector('#copy');
+const postCheck = document.querySelector('#post-check');
 const categoryFilter = document.querySelector('#category-filter');
 const replyFilter = document.querySelector('#reply-filter');
 const replyCount = document.querySelector('#reply-count');
@@ -52,6 +53,7 @@ let openRow;
 let gesture;
 let dragged = false;
 let editing;
+let pendingPublish;
 let undoAction;
 let toastTimer;
 let scheduleTimer;
@@ -812,13 +814,13 @@ function switchTab(next) {
   window.scrollTo(0, 0);
 }
 
-function generateText(template, ending, target) {
+function generateTexts(template, ending, target) {
   const [plain, polite, detail] = template;
   const first = ['です', 'でした', 'ます', 'ました'].includes(ending) ? polite : plain;
   const last = Object.hasOwn(completions, ending) ? completions[ending] : '';
   const expanded = first + '\n\n' + detail + '。';
   const options = last ? [first + '\n\n' + last, expanded + '\n\n' + last] : [first, expanded];
-  return options.sort((a, b) => Math.abs(length(a) - target) - Math.abs(length(b) - target))[0];
+  return options.sort((a, b) => Math.abs(length(a) - target) - Math.abs(length(b) - target));
 }
 
 function generate() {
@@ -829,25 +831,39 @@ function generate() {
   const rotated = [...themes.slice(rotation), ...themes.slice(0, rotation)];
   const topics = [...new Set([...rules.themes.filter(theme => themes.includes(theme)), ...rotated])];
   topics.sort((a, b) => rules.adopted.get(themeCategories[b]) - rules.adopted.get(themeCategories[a]));
-  // Use three distinct categories while giving the most adopted categories priority.
-  const seen = new Set();
-  const categoryTopics = topics.filter(theme => {
-    const category = themeCategories[theme];
-    if (seen.has(category)) return false;
-    seen.add(category);
-    return true;
-  });
   const target = rules.average || 65;
   const ending = rules.endings[0];
-  const posts = Array.from({ length: 3 }, (_, index) => {
-    const theme = categoryTopics[index];
-    const template = templates[theme][(generation + index) % templates[theme].length];
-    const text = generateText(template, ending, target);
-    return { id: 'generated-' + generation + '-' + index, theme, text, category: themeCategories[theme] };
-  });
+  const posts = [];
+  const alternatives = [];
+  const seenTexts = new Set();
+  const categories = new Set(topics.map(theme => themeCategories[theme]));
+  for (const category of categories) {
+    const options = [];
+    for (const theme of topics.filter(theme => themeCategories[theme] === category)) {
+      const variants = templates[theme];
+      const start = (generation + posts.length) % variants.length;
+      for (const template of [...variants.slice(start), ...variants.slice(0, start)]) {
+        for (const text of generateTexts(template, ending, target)) {
+          if (seenTexts.has(text) || window.checkPost(text, state.rules).errors.length) continue;
+          seenTexts.add(text);
+          options.push({ theme, text, category });
+        }
+      }
+    }
+    if (options.length) posts.push(options.shift());
+    if (posts.length === 3) break;
+    alternatives.push(...options);
+  }
+  posts.push(...alternatives.slice(0, 3 - posts.length));
+  if (!posts.length) {
+    showToast('投稿ルールに合う案が見つかりませんでした');
+    return;
+  }
+  posts.forEach((post, index) => { post.id = 'generated-' + generation + '-' + index; });
   state.candidates.unshift(...posts);
   save();
   switchTab('candidates');
+  if (posts.length < 3) showToast('投稿ルールに合う案を' + posts.length + '本追加しました');
 }
 
 function updateReplyCount() {
@@ -1076,7 +1092,28 @@ function updateReplyPublish(mode) {
   editor.querySelector('button[value="quote"]').hidden = mode !== 'quote';
 }
 
-replyMode.addEventListener('change', event => updateReplyPublish(event.target.value));
+function renderPostCheck(origin, confirmation) {
+  const result = window.checkPost(copy.value, state.rules, { origin });
+  const messages = [
+    ...result.errors.map(({ message }) => ['error', '⚠ ' + message]),
+    ...result.warnings.map(({ message }) => ['warning', message]),
+  ];
+  if (confirmation) messages.push(['error', '気になる点があります。このまま投稿するにはもう一度押してください']);
+  postCheck.replaceChildren(...messages.map(([level, message]) => {
+    const item = document.createElement('p');
+    item.className = 'post-check-' + level;
+    item.textContent = message;
+    return item;
+  }));
+  postCheck.hidden = !messages.length;
+  return result;
+}
+
+replyMode.addEventListener('change', event => {
+  updateReplyPublish(event.target.value);
+  pendingPublish = null;
+  renderPostCheck(editing?.origin);
+});
 
 document.addEventListener('click', async event => {
   if (dragged && event.detail) {
@@ -1126,7 +1163,8 @@ document.addEventListener('click', async event => {
   const post = list[index];
   if (action === 'edit') {
     closeRow();
-    editing = { id: post.id, isReply };
+    editing = { id: post.id, isReply, origin: isReply ? post.body : undefined };
+    pendingPublish = null;
     document.querySelector('#edit-label').textContent = isReply ? '返答案を編集' : '本文を編集';
     editor.querySelector('[value="post"]').hidden = isReply;
     replyMode.hidden = !isReply;
@@ -1137,6 +1175,7 @@ document.addEventListener('click', async event => {
     editor.querySelector('[value="save"]').textContent = isReply ? '下書き保存' : '保存';
     copy.value = post.text;
     copy.setCustomValidity('');
+    renderPostCheck(editing.origin);
     renderSlots(post.slot || '');
     resetImageEditor(post);
     sheet.showModal();
@@ -1162,7 +1201,11 @@ main.addEventListener('keydown', event => {
   row.querySelector(offset > 0 ? '.reveal-left button' : '.reveal-right button').focus();
 });
 
-copy.addEventListener('input', () => copy.setCustomValidity(''));
+copy.addEventListener('input', () => {
+  copy.setCustomValidity('');
+  pendingPublish = null;
+  renderPostCheck(editing?.origin);
+});
 document.querySelector('#close-sheet').addEventListener('click', () => sheet.close());
 editor.addEventListener('submit', async event => {
   event.preventDefault();
@@ -1185,6 +1228,16 @@ editor.addEventListener('submit', async event => {
   const after = { ...before, text, slot: editor.elements.slot.value, images: draft.images };
   const action = event.submitter?.value;
   const publish = isReply ? action === 'reply' || action === 'quote' : action === 'post';
+  const { errors } = renderPostCheck(isReply ? before.body : undefined);
+  const confirmation = JSON.stringify([action, copy.value, errors]);
+  if (publish && errors.length && pendingPublish !== confirmation) {
+    pendingPublish = confirmation;
+    renderPostCheck(isReply ? before.body : undefined, true);
+    postCheck.lastElementChild.scrollIntoView({ block: 'nearest' });
+    event.submitter.focus({ preventScroll: true });
+    return;
+  }
+  pendingPublish = null;
   if (isReply && !publish) after.mode = editor.elements.replyMode.value;
   const editCount = state.edits.length;
   if (!isReply) recordEdit(before.text, after.text, after.theme);
@@ -1280,10 +1333,16 @@ const aiModels = {
 const modelID = /^[a-zA-Z0-9._-]{1,100}$/;
 const imageLimit = '画像は最大' + MAX_IMAGES + '枚までです';
 const aiExamples = [
-  ['図解にまとめる', 'この投稿の要点を、白背景・青のアクセントで、見出しと3つのポイントが一目でわかる図解1枚にまとめてください。'],
-  ['比較図にする', 'この投稿の内容を『Before / After』の2列の比較図にして、違いが一目でわかるようにしてください。'],
-  ['イラストにする', 'この投稿の雰囲気に合う、親しみやすいフラットなイラスト1枚にしてください。文字は入れないでください。'],
-  ['3枚のスライドにする', 'この投稿を、1枚目が表紙・2枚目と3枚目が要点の、シンプルなスライド画像3枚にまとめてください。'],
+  { id: 'diagram', label: '図解にまとめる', instruction: 'この投稿の要点を図解1枚にまとめてください。',
+    guidance: '横長16:9（1200×675想定）。見出し1行と要点3つで構成する。数字を載せるなら1つまでにして、大きく表示する。' },
+  { id: 'comparison', label: '比較図にする', instruction: 'この投稿の内容を、違いがわかる比較図にしてください。',
+    guidance: '横長16:9。左右2列のBefore/Afterに分け、同じ項目は同じ高さに並べる。' },
+  { id: 'illustration', label: 'イラストにする', instruction: 'この投稿の雰囲気に合うイラストを1枚作ってください。',
+    guidance: '正方形1:1。フラットな塗りと均一な線で描き、背景はシンプルにする。文字は入れない。' },
+  { id: 'slides', label: '3枚のスライドにする', instruction: 'この投稿を3枚のスライドにまとめてください。',
+    guidance: '横長16:9のスライドを3枚。1枚につき1メッセージで、表紙、要点、まとめの順に並べる。' },
+  { id: 'card', label: '縦長カードにする', instruction: 'この投稿の要点を縦長のカードにしてください。',
+    guidance: '縦長4:5（960×1200想定）。上に小見出し、中央に絵、下に短い一文を置く。複数枚を作る場合は同じタッチで統一する。' },
 ];
 let imageDraft;
 let lightboxImages;
@@ -1375,7 +1434,7 @@ function renderImageEditor() {
 
 function resetImageEditor(post) {
   imageDraft?.controller?.abort();
-  imageDraft = { images: [...(post.images || [])], uploading: false, controller: null };
+  imageDraft = { images: [...(post.images || [])], uploading: false, controller: null, presetId: null };
   imageFile.value = '';
   aiPrompt.value = '';
   copyFallback.hidden = true;
@@ -1630,25 +1689,45 @@ function mountAISettings(details) {
   });
 }
 
-function buildPrompt(text, instruction) {
+function buildPrompt(text, instruction, presetId) {
+  const preset = aiExamples.find(({ id }) => id === presetId);
+  const guidance = [
+    '一目で要点が伝わる構成にし、余白を広く取る。主な要素は3〜5個までに絞る。',
+    '画像内の文字は最小限にし、大きく太く表示する。日本語は一字一句正確に。正確に描けない場合は文字なしで生成し、後から文字を載せる余白を空ける。',
+    'ロゴを使わず、実在の人物・実在するサービスの画面・既存キャラクターに似せない。',
+    '上下左右の端から1割以内には大事なものを置かない。本文にない数字は足さない。',
+  ];
+  if (preset) guidance.push(preset.guidance);
   return '次のX投稿の内容を、指示どおりの画像にしてください。\n\n【投稿の本文】\n' + text
-    + '\n\n【画像への指示】\n' + instruction + '\n\n画像内の日本語は読みやすく正確に。';
+    + '\n\n【画像への指示】\n' + instruction + '\n\n【構成と仕上げの補助】\n' + guidance.join('\n');
 }
 
-for (const [label, example] of aiExamples) {
+for (const { id, label, instruction } of aiExamples) {
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'edit';
   chip.textContent = label;
-  chip.addEventListener('click', () => { aiPrompt.value = example; });
+  chip.addEventListener('click', () => {
+    aiPrompt.value = instruction;
+    imageDraft.presetId = id;
+  });
   document.querySelector('#ai-examples').append(chip);
 }
+
+aiPrompt.addEventListener('beforeinput', () => {
+  if (imageDraft && aiPrompt.selectionStart === 0 && aiPrompt.selectionEnd === aiPrompt.value.length) {
+    imageDraft.presetId = null;
+  }
+});
+aiPrompt.addEventListener('input', () => {
+  if (imageDraft && !aiPrompt.value.trim()) imageDraft.presetId = null;
+});
 
 document.querySelector('#ai-copy-prompt').addEventListener('click', async () => {
   const draft = imageDraft;
   const instruction = aiPrompt.value.trim();
   if (!instruction) return imageNotice('指示を入れてください');
-  const prompt = buildPrompt(copy.value.trim(), instruction);
+  const prompt = buildPrompt(copy.value.trim(), instruction, draft?.presetId);
   try {
     await navigator.clipboard.writeText(prompt);
     if (!activeDraft(draft)) return;
@@ -1764,7 +1843,8 @@ aiGenerate.addEventListener('click', async () => {
   imageNotice('');
   renderImageEditor();
   try {
-    const input = await generateImage(settings, buildPrompt(copy.value.trim(), instruction), controller.signal);
+    const prompt = buildPrompt(copy.value.trim(), instruction, draft.presetId);
+    const input = await generateImage(settings, prompt, controller.signal);
     let dataUrl;
     try {
       dataUrl = await compressImage(input);

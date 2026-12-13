@@ -206,6 +206,10 @@ legend { padding: 0; font-size: 14px; }
 .category-4 { background: #eef1f3; color: #4c5b65; }
 
 #sheet { overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: 80px; padding-bottom: 0; }
+#post-check { display: grid; gap: 4px; margin-block: 4px 10px; overflow-wrap: anywhere; }
+#post-check > p { margin: 0; padding: 6px 8px; border: 1px solid; border-radius: 6px; font-size: 13px; }
+#post-check .post-check-error { color: #9b2635; background: #fff1f2; border-color: #f3b9c0; }
+#post-check .post-check-warning { color: #695000; background: #fffae5; border-color: #ead782; }
 .edit-actions {
   position: sticky;
   bottom: 0;

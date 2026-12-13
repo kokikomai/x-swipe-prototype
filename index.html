@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="./style.css">
   <script defer src="./brain-data.js"></script>
   <script defer src="./sample-profile.js"></script>
+  <script defer src="./rules.js"></script>
   <script defer src="./app.js"></script>
   <title>スワイプ投稿</title>
 </head>
@@ -45,6 +46,7 @@
     <form id="editor">
       <div class="edit-heading"><label id="edit-label" for="copy">本文を編集</label><button type="button" id="close-sheet" aria-label="閉じる">×</button></div>
       <textarea id="copy" rows="5" required></textarea>
+      <div id="post-check" role="status" aria-live="polite" hidden></div>
       <fieldset id="reply-mode" hidden disabled>
         <legend id="reply-mode-label">返し方</legend>
         <div class="slots" role="radiogroup" aria-labelledby="reply-mode-label">
@@ -73,6 +75,7 @@
             <button type="button" class="edit" id="ai-copy-prompt">指示文をコピー</button>
           </div>
           <textarea id="ai-copy-fallback" aria-label="コピーする指示文" rows="5" readonly hidden></textarea>
+          <p class="image-hint">生成後は、誤字・見切れ・本文と数字が合っているかを確認してください</p>
           <details id="ai-settings-edit" class="ai-settings"></details>
         </section>
       </fieldset>
