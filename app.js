@@ -15,6 +15,22 @@ const drafts = [
   [3, '渋谷に移ってから、打ち合わせが終わった後の立ち話で意思決定することが増えた。いい椅子より、立ち止まれる余白にお金を使ってよかった。'],
 ];
 
+const brainData = window.KOKI_BRAIN;
+const brainVersion = 1;
+const sourceTypes = { youtube: 'YouTube', appearance: '出演動画', interview: '記事', x: 'X' };
+const watchTypes = { youtube: 'YouTube', x: 'X', keyword: 'キーワード', web: 'Webサイト' };
+const frequencies = ['毎日1回', '週2回', '手動のみ'];
+const allSources = [...brainData.sources, ...brainData.additionalAppearances];
+const sourcesById = new Map(allSources.map(source => [source.id, source]));
+const watchTargets = [
+  ['youtube', brainData.watchTargets.youtubeChannels],
+  ['x', brainData.watchTargets.xAccounts],
+  ['keyword', brainData.watchTargets.searchKeywords],
+  ['web', brainData.watchTargets.webPages],
+].flatMap(([type, targets]) => targets.map(target => ({ ...target, type })));
+let sourceFilter = '';
+let checkingBrain = false;
+
 const categories = ['AI活用', '経営', '営業', '投資', '日常'];
 const themeCategories = ['経営', 'AI活用', '投資', '日常', '経営', '営業'];
 
@@ -524,11 +540,51 @@ function copyCanvas(source) {
   return canvas;
 }
 
+function brainPost(id, text, category, sourceId, label) {
+  return { id, theme: themeCategories.indexOf(category), category, text, source: { id: sourceId, label } };
+}
+
+function initialBrainPosts() {
+  return brainData.generatedPosts.map(post =>
+    brainPost('brain-' + post.id, post.text, post.category, post.sourceId, post.sourceLabel));
+}
+
+function initialBrain() {
+  return {
+    frequency: frequencies.find(frequency => brainData.watchTargets.suggestedSchedule.includes(frequency)) || frequencies[0],
+    watch: {},
+    sources: {},
+    custom: [],
+    used: [],
+    lastCheck: null,
+  };
+}
+
+function migrateBrain(value) {
+  if (value.brainVersion === brainVersion) return false;
+  const ids = new Set([...value.candidates, ...value.posted.map(entry => entry.post)].map(post => post.id));
+  value.candidates = [
+    ...initialBrainPosts().filter(post => !ids.has(post.id)),
+    ...value.candidates.filter(post => {
+      const match = /^draft-(0|[1-9][0-9]*)$/.exec(post.id);
+      const draft = match && drafts[Number(match[1])];
+      // The v4 editor always writes a slot, even when set to immediate.
+      return !draft || post.text !== draft[1] || post.media || post.slot !== undefined
+        || post.category !== themeCategories[draft[0]];
+    }),
+  ];
+  value.brainVersion = brainVersion;
+  value.brain = { ...initialBrain(), ...value.brain };
+  return true;
+}
+
 function initialState() {
   return {
     version: 2,
     serial: 0,
-    candidates: drafts.map(([theme, text, quote], id) => ({ id: 'draft-' + id, theme, text, quote, category: themeCategories[theme] })),
+    candidates: initialBrainPosts(),
+    brainVersion,
+    brain: initialBrain(),
     posted: [],
     edits: [],
   };
@@ -589,6 +645,12 @@ function categoryTag(category) {
   return '<span class="category-tag category-' + categories.indexOf(category) + '">' + category + '</span>';
 }
 
+function postTags(post) {
+  return '<div class="post-tags">' + categoryTag(post.category)
+    + (post.source?.label ? '<span class="source-label">' + escapeHTML(post.source.label) + '</span>' : '')
+    + '</div>';
+}
+
 function rowHTML(post) {
   const quote = post.quote ? '<blockquote class="quote"><div class="byline"><strong>'
     + escapeHTML(post.quote[0]) + '</strong><span class="handle">@' + escapeHTML(post.quote[1])
@@ -599,7 +661,7 @@ function rowHTML(post) {
     + '<div class="reveal reveal-right" inert><button type="button" class="reject" data-action="reject">ボツ</button></div>'
     + '<div class="row-fg" tabindex="0"><span class="avatar" aria-hidden="true">康</span>'
     + '<div class="post-body"><div class="byline"><strong>康樹</strong><span class="handle">@koki_komai</span></div>'
-    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + categoryTag(post.category) + mediaHTML(post) + quote + '</div></div></article>';
+    + '<p class="copy">' + escapeHTML(post.text) + '</p>' + postTags(post) + mediaHTML(post) + quote + '</div></div></article>';
 }
 
 function length(text) {
@@ -661,6 +723,230 @@ function learning() {
   };
 }
 
+function brainEnabled(group, item) {
+  return state.brain[group][item.id] ?? item.enabled;
+}
+
+function brainSwitch(group, item, label) {
+  return '<label class="brain-switch"><input type="checkbox" role="switch" data-brain-group="' + group
+    + '" data-brain-id="' + escapeHTML(item.id) + '" aria-label="' + escapeHTML(label) + 'の取り込み"'
+    + (brainEnabled(group, item) ? ' checked' : '') + '><span aria-hidden="true"></span></label>';
+}
+
+function watchRows() {
+  return [...watchTargets, ...state.brain.custom].map(target => {
+    const label = target.query || target.label;
+    const handle = target.username ? '@' + target.username : target.url?.match(/\/(@[^/]+)$/)?.[1];
+    return '<li class="brain-row"><div class="brain-item"><small>' + watchTypes[target.type] + '</small><div>'
+      + escapeHTML(label) + (handle && !target.custom ? ' ' + escapeHTML(handle) : '') + '</div>'
+      + (target.note ? '<small>' + escapeHTML(target.note) + '</small>' : '') + '</div>'
+      + brainSwitch('watch', target, label)
+      + (target.custom ? '<button type="button" class="edit" data-remove-watch="' + escapeHTML(target.id)
+        + '" aria-label="' + escapeHTML(label) + 'を削除">削除</button>' : '') + '</li>';
+  }).join('');
+}
+
+function sourceRows() {
+  function rows(sources) {
+    return sources.filter(source => !sourceFilter || source.type === sourceFilter).map(source => {
+      const title = escapeHTML(source.title);
+      const notes = source.extractedInsights?.length
+        ? '<ul>' + source.extractedInsights.map(note => '<li>' + escapeHTML(note) + '</li>').join('') + '</ul>'
+        : '<p>' + escapeHTML(source.note || '字幕は未精読のため思考メモなし') + '</p>';
+      return '<li class="brain-source' + (brainEnabled('sources', source) ? '' : ' brain-off') + '">'
+        + '<div class="brain-row"><div class="brain-item"><small>' + sourceTypes[source.type] + '</small>'
+        + '<a class="brain-source-link" href="' + escapeHTML(source.url) + '" target="_blank" rel="noopener"><span>'
+        + title + '</span></a><small>' + escapeHTML(source.channelOrMedia) + (source.publishedAt ? ' · ' + escapeHTML(source.publishedAt) : '')
+        + '</small></div>' + brainSwitch('sources', source, source.title) + '</div>'
+        + '<details><summary>思考メモ</summary>' + notes + '</details></li>';
+    }).join('');
+  }
+  const extra = rows(brainData.additionalAppearances);
+  return '<ul class="brain-list">' + rows(brainData.sources) + '</ul>'
+    + (extra ? '<h4>別枠：本人確認がまだの出演候補</h4><ul class="brain-list">' + extra + '</ul>' : '');
+}
+
+function sourceCount() {
+  return brainData.sources.length + '件中 '
+    + brainData.sources.filter(source => brainEnabled('sources', source)).length + '件ON';
+}
+
+function checkResult() {
+  const check = state.brain.lastCheck;
+  if (!check) return '';
+  const date = new Date(check.at);
+  const stamp = (date.getMonth() + 1) + '月' + date.getDate() + '日 ' + date.getHours() + ':'
+    + String(date.getMinutes()).padStart(2, '0');
+  return '<p>' + (check.added ? check.added + '件を新しく取り込みました（確認したソース ' + check.found
+    + '件）' : '新着はもうありません') + '</p><p class="brain-note">最終チェック：' + stamp + '</p>';
+}
+
+function brainHTML() {
+  const frequencyOptions = frequencies.map(frequency => '<label><input type="radio" name="brain-frequency" value="'
+    + frequency + '"' + (state.brain.frequency === frequency ? ' checked' : '') + '><span>'
+    + frequency + '</span></label>').join('');
+  const filterOptions = [['', 'すべて'], ...Object.entries(sourceTypes)].map(([type, label]) =>
+    '<button type="button" data-source-filter="' + type + '" aria-pressed="' + (sourceFilter === type)
+      + '">' + label + '</button>').join('');
+  const pillars = brainData.thinkingPillars.map((pillar, index) =>
+    '<details class="brain-pillar"><summary><strong>' + (index + 1) + '. ' + escapeHTML(pillar.title)
+      + '</strong><span>' + escapeHTML(pillar.summary) + '</span><small>根拠 ' + pillar.evidenceSourceIds.length
+      + '件</small></summary><ul>' + pillar.evidenceSourceIds.map(id => '<li>' + escapeHTML(sourcesById.get(id)?.title || id)
+      + '</li>').join('') + '</ul></details>').join('');
+  return '<section class="brain"><h2>思考インプット</h2>'
+    + '<p>過去のYouTube・インタビュー・出演をたどって、あなたらしいネタを集めます</p>'
+    + '<section><h3>定期巡回</h3><fieldset><legend>巡回頻度</legend><div class="slots">' + frequencyOptions
+    + '</div></fieldset><h4>巡回する場所と言葉</h4><ul id="brain-watch-list" class="brain-list">' + watchRows() + '</ul>'
+    + '<form id="brain-watch-form"><input name="target" type="text" maxlength="60" aria-label="URLやキーワード"'
+    + ' placeholder="URLやキーワード"><button class="edit" type="submit">追加</button></form>'
+    + '<p id="brain-watch-error" class="brain-note" role="status"></p>'
+    + '<button type="button" id="brain-check" class="publish"' + (checkingBrain ? ' disabled>確認中…' : '>今すぐ新着をチェック')
+    + '</button><div id="brain-result" role="status">' + checkResult() + '</div>'
+    + '<button type="button" class="edit" id="brain-see-candidates"' + (state.brain.lastCheck?.added ? '' : ' hidden')
+    + '>候補を見る</button>'
+    + '<p class="brain-note">テスト版：実際の自動巡回は本番でログイン後に行います。今回は集めた公開ソースから取り込みを体験できます。</p></section>'
+    + '<section><h3>読み込み済みソース一覧</h3><p class="brain-note">同姓同名や使いたくない記事は、スイッチをOFFにすると取り込まれません</p>'
+    + '<div class="brain-filters" role="group" aria-label="ソースの種類">' + filterOptions + '</div>'
+    + '<p class="brain-note" id="brain-source-count">' + sourceCount() + '</p><div id="brain-source-list">' + sourceRows()
+    + '</div></section><section><h3>あなたの思考の軸（8つ）</h3>' + pillars + '</section>'
+    + '<p class="brain-note">テスト版：実在する公開ソース24件をもとに表示しています（本番ではログイン後、あなたのアカウントで毎日自動巡回します）</p></section>';
+}
+
+function watchInput(value) {
+  if (!/^[a-z][a-z\d+.-]*:|^\/\//i.test(value)) return { type: 'keyword', value };
+  if (!/^https?:\/\//i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname;
+    const type = /(^|\.)(youtube\.com|youtu\.be)$/.test(host) ? 'youtube'
+      : /(^|\.)(x\.com|twitter\.com)$/.test(host) ? 'x' : 'web';
+    return { type, value: url.href };
+  } catch {
+    return null;
+  }
+}
+
+function addWatchTarget(form) {
+  const input = form.elements.target;
+  const value = input.value.trim();
+  const error = document.querySelector('#brain-watch-error');
+  error.textContent = '';
+  if (!value || length(value) > 60) return;
+  const parsed = watchInput(value);
+  if (!parsed) {
+    error.textContent = 'http(s)のURLか言葉を入れてください';
+    return;
+  }
+  const duplicate = [...watchTargets, ...state.brain.custom].some(target =>
+    watchInput(target.url || target.query || target.label)?.value === parsed.value);
+  if (duplicate) return;
+  const target = { id: 'watch-custom-' + parsed.value, label: value, type: parsed.type, enabled: true, custom: true };
+  if (parsed.type !== 'keyword') target.url = parsed.value;
+  state.brain.custom.push(target);
+  save();
+  input.value = '';
+  updateWatchRows();
+}
+
+function updateWatchRows() {
+  document.querySelector('#brain-watch-list').innerHTML = watchRows();
+}
+
+function sourceLabel(source) {
+  const medium = source.channelOrMedia;
+  if (source.type === 'x') return 'Xの過去ポストより';
+  if (source.type === 'youtube') return 'YouTube ' + (medium.match(/@[\w.-]+/)?.[0] || medium) + 'より';
+  return medium + (source.type === 'interview' ? 'インタビューより' : '出演回より');
+}
+
+function showBrainCandidates() {
+  selectedCategory = '';
+  switchTab('candidates');
+}
+
+async function checkBrain() {
+  if (checkingBrain) return;
+  checkingBrain = true;
+  const button = document.querySelector('#brain-check');
+  button.disabled = true;
+  button.textContent = '確認中…';
+  await new Promise(resolve => setTimeout(resolve, 1000));
+
+  const sources = allSources.filter(source => brainEnabled('sources', source) && source.extractedInsights?.length);
+  const used = new Set(state.brain.used);
+  const next = sources.flatMap(source => source.extractedInsights.map((text, index) =>
+    ({ source, text, key: source.id + '#' + index }))).filter(note => !used.has(note.key)).slice(0, 3);
+  const ids = new Set([...state.candidates, ...state.posted.map(entry => entry.post)].map(post => post.id));
+  let serial = used.size + 1;
+  const posts = next.map(({ source, text, key }) => {
+    let id;
+    do { id = 'brain-new-' + serial++; } while (ids.has(id));
+    state.brain.used.push(key);
+    const body = /[。！？!?…]$/.test(text) ? text : text + '。';
+    return brainPost(id, body, inferCategory({ id, text: body }), source.id, sourceLabel(source));
+  });
+  state.candidates.unshift(...posts);
+  state.brain.lastCheck = { at: Date.now(), found: sources.length, added: posts.length };
+  checkingBrain = false;
+  save();
+
+  if (tab === 'learn') {
+    const currentButton = document.querySelector('#brain-check');
+    currentButton.disabled = false;
+    currentButton.textContent = '今すぐ新着をチェック';
+    document.querySelector('#brain-result').innerHTML = checkResult();
+    document.querySelector('#brain-see-candidates').hidden = !posts.length;
+  } else if (tab === 'candidates') {
+    render();
+  }
+  if (posts.length) showToast('候補に' + posts.length + '本追加しました', '候補を見る', showBrainCandidates);
+}
+
+main.addEventListener('submit', event => {
+  if (event.target.id !== 'brain-watch-form') return;
+  event.preventDefault();
+  addWatchTarget(event.target);
+});
+
+main.addEventListener('change', event => {
+  const input = event.target;
+  const { brainGroup, brainId } = input.dataset;
+  if (input.name === 'brain-frequency') {
+    state.brain.frequency = input.value;
+  } else if (brainGroup) {
+    state.brain[brainGroup][brainId] = input.checked;
+    if (brainGroup === 'sources') {
+      input.closest('.brain-source').classList.toggle('brain-off', !input.checked);
+      document.querySelector('#brain-source-count').textContent = sourceCount();
+    }
+  } else {
+    return;
+  }
+  save();
+});
+
+main.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const { sourceFilter: filter, removeWatch } = button.dataset;
+  if (filter !== undefined) {
+    sourceFilter = filter;
+    for (const option of button.parentElement.children) {
+      option.setAttribute('aria-pressed', option === button);
+    }
+    document.querySelector('#brain-source-list').innerHTML = sourceRows();
+  } else if (removeWatch) {
+    state.brain.custom = state.brain.custom.filter(target => target.id !== removeWatch);
+    delete state.brain.watch[removeWatch];
+    save();
+    updateWatchRows();
+  } else if (button.id === 'brain-check') {
+    checkBrain();
+  } else if (button.id === 'brain-see-candidates') {
+    showBrainCandidates();
+  }
+});
+
 function render() {
   closeRow();
   let visiblePosts = [];
@@ -678,7 +964,7 @@ function render() {
   } else if (tab === 'posted') {
     const posts = state.posted.filter(entry => entry.at <= Date.now()).slice().reverse();
     visiblePosts = posts.map(({ post }) => post);
-    main.innerHTML = posts.map(({ post }) => '<article class="posted"><p>' + escapeHTML(post.text) + '</p>' + categoryTag(post.category) + mediaHTML(post) + '</article>').join('')
+    main.innerHTML = posts.map(({ post }) => '<article class="posted"><p>' + escapeHTML(post.text) + '</p>' + postTags(post) + mediaHTML(post) + '</article>').join('')
       || '<p class="empty">投稿済みの本文はありません</p>';
   } else {
     const rules = learning();
@@ -692,7 +978,7 @@ function render() {
       ? 'よく採用しているのは「' + favorites.join('」「') + '」です。'
       : '投稿すると、よく採用するカテゴリーがここに表示されます。';
     main.innerHTML = '<section class="learn">' + summary + '<p>' + adoption + '</p>'
-      + '<button type="button" class="publish" data-action="generate">学習を反映して新しい案を3本つくる</button></section>';
+      + '<button type="button" class="publish" data-action="generate">学習を反映して新しい案を3本つくる</button></section>' + brainHTML();
   }
   queueMedia(visiblePosts);
 }
@@ -1018,7 +1304,9 @@ async function init() {
       } catch { /* Start with the bundled candidates. */ }
     }
     state ??= initialState();
-    if (migrateCategories(state)) save(useServer && state !== local);
+    const categoriesChanged = migrateCategories(state);
+    const brainChanged = migrateBrain(state);
+    if (categoriesChanged || brainChanged) save(useServer && state !== local);
   }
   switchTab(tab);
   refreshSchedule();
