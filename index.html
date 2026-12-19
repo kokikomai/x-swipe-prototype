@@ -4,19 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <link rel="icon" href="data:,">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; manifest-src 'self'; style-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png">
+  <link rel="icon" href="./favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Y">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#000000">
   <link rel="stylesheet" href="./style.css">
   <script defer src="./brain-data.js"></script>
   <script defer src="./sample-profile.js"></script>
   <script defer src="./rules.js"></script>
   <script defer src="./rojin-data.js"></script>
   <script defer src="./app.js"></script>
-  <title>スワイプ投稿</title>
+  <title>Y</title>
 </head>
 <body>
   <header>
-    <h1>スワイプ投稿</h1>
+    <h1 class="brand"><svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true" focusable="false"><rect width="512" height="512" rx="112" fill="#000"/><g transform="translate(256 256) scale(1.12) translate(-243.50 -243.45)"><polygon points="288.83,128.00 347.17,128.00 273.00,251.43 273.00,358.90 221.00,358.90 221.00,240.90" fill="#fff"/><path d="M139.83,128.00 L212.17,128.00 L250.50,191.80 L214.33,251.99 Z M165.98,144.33 L205.65,144.33 L234.17,191.80 L214.33,224.81 Z" fill="#fff" fill-rule="evenodd"/></g></svg><span>Y</span></h1>
     <div id="category-filter" class="category-filter" role="group" aria-label="候補のカテゴリー" hidden></div>
     <div id="reply-filter" class="category-filter" role="group" aria-label="届いた反応の種類" hidden>
       <button type="button" data-reply-filter="all" aria-pressed="true">すべて</button>
