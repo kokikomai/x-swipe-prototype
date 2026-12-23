@@ -1,0 +1,115 @@
+/* v18 下書き・ゴミ箱・バックアップ（vault.js）
+   ボタンは app の .publish / .edit / .reject、色は --line / --muted / --blue を使い、背景は透かして受け継ぐ。 */
+.vault { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.vault > summary {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 52px;
+  padding: 8px 44px 8px 16px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 15px;
+  font-weight: 700;
+}
+.vault > summary::-webkit-details-marker { display: none; }
+.vault > summary::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 20px;
+  width: 7px;
+  height: 7px;
+  margin-top: -6px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.vault[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
+.vault > summary:focus-visible { outline: 2px solid #0869a9; outline-offset: -3px; }
+.vault-count, .vault-note, .vault-meta, .vault-section h3 small, .vault-status {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.vault-count { font-size: 13px; }
+.vault-section { padding: 10px 16px 14px; border-top: 1px solid var(--line); }
+.vault-section h3 { display: flex; align-items: baseline; gap: 6px; margin: 0; font-size: 15px; }
+.vault-note { margin-top: 2px; line-height: 1.5; }
+.vault-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.vault-item { padding: 10px 0; border-top: 1px solid var(--line); }
+.vault-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; line-height: 1.5; }
+.vault-kind {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgb(127 127 127 / 16%);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.vault-text {
+  display: -webkit-box;
+  margin: 4px 0 8px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.vault-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.vault-item .vault-actions { margin-top: 0; }
+.vault-actions button {
+  position: relative;
+  min-width: 64px;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+}
+/* 見た目は36px、指で押せる範囲は44px */
+.vault-actions button::after { content: ""; position: absolute; inset: -4px 0; }
+.vault-actions button:disabled { opacity: .55; cursor: default; }
+.vault-confirm {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #f4212e;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.vault-confirm .vault-actions { margin-top: 2px; }
+.vault-status { margin-top: 8px; }
+.vault-status:empty { display: none; }
+.vault-status.is-error { color: inherit; font-weight: 700; }
+
+/* 編集画面の「保存していない編集を復元しました」 */
+.vault-restore {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin-bottom: 8px;
+  padding-inline-start: 12px;
+  border-radius: 12px;
+  background: rgb(29 155 240 / 10%);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.vault-restore span { flex: 1; min-width: 0; padding-block: 6px; }
+.vault-restore button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 700;
+}

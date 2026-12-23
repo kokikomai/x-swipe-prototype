@@ -35,6 +35,7 @@
   --inverse-accent: #8dd5ff;
   --switch-off: #687984;
   --focus: var(--accent-text);
+  --blue: var(--accent-text); /* kept for gestures.css and vault.css */
   --hover: rgb(15 20 25 / 4%);
   --press: rgb(15 20 25 / 10%);
   --toast-shadow: 0 8px 24px rgb(15 20 25 / 18%), 0 1px 3px rgb(15 20 25 / 12%);
@@ -189,6 +190,8 @@ header {
 h1 { margin: 0; font-size: 16px; font-weight: 700; }
 h1.brand { display: flex; align-items: center; gap: 8px; min-height: 52px; font-size: 19px; letter-spacing: .02em; }
 .brand-mark { width: 24px; height: 24px; flex: none; display: block; }
+/* On a black page the black tile would vanish; a hairline keeps the approved tile shape visible. */
+:root[data-theme="dark"] .brand-mark { border-radius: 5.25px; box-shadow: 0 0 0 1px #3e4144; }
 main { min-height: calc(100dvh - var(--nav-height) - 53px); }
 
 .theme-toggle {
@@ -421,7 +424,10 @@ nav button[aria-current] svg { stroke-width: 2.3; }
 .reveal button { flex: 1; min-height: 44px; padding: 0; border-radius: 16px; font-size: 14px; font-weight: 700; }
 .publish, .reply-publish { background-color: var(--accent-fill); color: var(--on-accent); }
 .quote-publish { background-color: var(--success-fill); color: #fff; }
-.reveal .edit, .reply-edit { border: 0; background-color: var(--fill); color: var(--text); }
+.reveal .edit, .row-tray .edit, .reply-edit { border: 0; background-color: var(--fill); color: var(--text); }
+/* The ⋯ button and its action tray (gestures.css) follow the theme colors. */
+:root .row-more[aria-expanded="true"] { background-color: var(--accent-soft); color: var(--accent-text); }
+:root .row-tray:focus-visible, :root .vault > summary:focus-visible { outline-color: var(--focus); }
 .reject, .reply-dismiss { background-color: var(--danger-fill); color: #fff; }
 
 /* Replies */
@@ -636,7 +642,7 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  margin-bottom: 2px;
+  margin-block: -6px 2px;
   color: var(--accent-text);
   font-size: 14px;
   text-decoration: none;
@@ -759,7 +765,7 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
 .ai-settings { overflow-wrap: anywhere; }
 .ai-settings summary { display: flex; align-items: center; min-height: 48px; font-size: 15px; font-weight: 700; }
 .ai-settings[open] { padding-bottom: 8px; }
-.ai-settings label { display: grid; gap: 6px; margin-top: 12px; font-size: 14px; font-weight: 700; }
+.ai-settings > label { display: grid; gap: 6px; margin-top: 12px; font-size: 14px; font-weight: 700; }
 .ai-key, .ai-model, .ai-custom-model {
   display: block;
   width: 100%;
@@ -1197,6 +1203,7 @@ body.composer-open { overflow: hidden; }
   .composer-publish:hover span, .image-remove:hover span, .slots label:hover span { background-image: linear-gradient(var(--hover), var(--hover)); }
   #close-lightbox:hover, #lightbox-pages button:not(:disabled):hover, #lightbox-save:hover { background-color: rgb(255 255 255 / 22%); background-image: none; }
   .research-link:hover, .brain-source-link:hover { text-decoration: underline; }
+  :root .row-more:hover { background-color: var(--accent-soft); color: var(--accent-text); }
 }
 button:not(:disabled, .composer-publish, .image-remove, .image-preview):active { background-image: linear-gradient(var(--press), var(--press)); }
 .composer-publish:active span, .image-remove:active span, .slots label:active span { background-image: linear-gradient(var(--press), var(--press)); }
