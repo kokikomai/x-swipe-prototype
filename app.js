@@ -1071,6 +1071,7 @@ function normalizeResearchImport(input) {
       impressions: Number.isFinite(impressions) ? Math.max(0, Math.trunc(impressions)) : 0,
       url: researchURL(asText(item.url)),
       fetchedAt: asText(item.fetchedAt),
+      ...window.YPlanner?.researchMeta?.(item),
     });
   }
   return { updatedAt: asText(input.updatedAt), sourceName: asText(input.sourceName), items: normalized };
@@ -1259,6 +1260,7 @@ function researchCard(item) {
   add.addEventListener('click', () => addResearchCandidate(item));
   actions.append(create, add);
   card.append(actions, status);
+  window.YPlanner?.decorateResearchCard?.(card, item);
   return card;
 }
 
@@ -1305,10 +1307,11 @@ function renderResearch() {
   function updateResults() {
     const { category, period, keyword } = researchFilters;
     const query = keyword.trim().toLowerCase();
-    const items = researchFeed.items.filter(item =>
+    const matched = researchFeed.items.filter(item =>
       (!category || category === item.category) && (!period || period === item.period)
       && [item.summaryJa, item.handle, item.category].some(value => value.toLowerCase().includes(query)))
       .sort((a, b) => b.impressions - a.impressions);
+    const items = window.YPlanner?.researchItems?.(matched, researchFilters) ?? matched;
     count.textContent = items.length + '件';
     const cards = document.createDocumentFragment();
     for (const item of items) cards.append(researchCard(item));
@@ -1406,6 +1409,7 @@ function renderResearch() {
     }
     replaceFeed(initialResearchFeed);
   });
+  window.YPlanner?.mountResearch?.(main.querySelector('.research'), updateResults);
   updateFeed();
 }
 
@@ -1440,10 +1444,12 @@ function render() {
   } else if (tab === 'research') {
     renderResearch();
   } else if (tab === 'posted') {
-    const posts = state.posted.filter(entry => entry.at <= Date.now()).slice().reverse();
+    const posts = state.posted.filter(entry => entry.at <= Date.now()).slice().reverse()
+      .sort((a, b) => b.at - a.at);
     visiblePosts = posts.map(({ post }) => post);
     main.innerHTML = posts.map(postedHTML).join('')
       || '<p class="empty">投稿済みの本文はありません</p>';
+    visiblePosts = [...(window.YPlanner?.renderScheduled?.(main) || []), ...visiblePosts];
   } else {
     const rules = learning();
     const summary = rules.average
@@ -1465,6 +1471,7 @@ function render() {
   const settings = main.querySelector('#ai-settings');
   if (settings) mountAISettings(settings);
   window.YCoach?.afterRender?.(tab);
+  window.YPlanner?.afterRender?.(tab);
 }
 
 // v17: each tab keeps its own scroll position and the horizontal position of its filter chips.
@@ -2030,7 +2037,7 @@ async function decide(row, action, post, index, isReply) {
   let published = post;
   if (isReply && !rejected) {
     const { id, text, slot, images, author, handle, body, target } = post;
-    published = { id, theme: 0, text, slot, images, kind: action, origin: { author, handle, body, target } };
+    published = { id, theme: 0, text, slot, images, kind: action, origin: { author, handle, body, target, kind: post.kind } };
   }
   const entry = rejected ? null : { post: published, at: nextTime(post.slot) };
   if (entry) state.posted.push(entry);
@@ -2366,7 +2373,7 @@ function openComposer(post, isReply, research) {
   };
   editing = {
     id: post.id, isReply,
-    origin: isReply ? post.body : research ? post.origin.summaryJa : undefined,
+    origin: isReply ? post.body : research ? post.origin?.summaryJa : undefined,
     newPost: research ? post : null,
   };
   pendingPublish = null;
@@ -2567,6 +2574,7 @@ editor.addEventListener('submit', async event => {
   }
   pendingPublish = null;
   if (isReply && !publish) after.mode = editor.elements.replyMode.value;
+  if (newPost) window.YPlanner?.prepareDraft?.(after);
   const editCount = state.edits.length;
   if (newPost) list.unshift(after);
   else {
@@ -2594,7 +2602,9 @@ editor.addEventListener('submit', async event => {
   sheet.close();
   if (!publish) {
     render();
-    showToast(isReply || newPost ? '下書きを保存しました' : '保存しました');
+    if (!(newPost && window.YPlanner?.draftSaved?.(after))) {
+      showToast(isReply || newPost ? '下書きを保存しました' : '保存しました');
+    }
   }
 });
 
@@ -3220,4 +3230,14 @@ aiGenerate.addEventListener('click', async () => {
 });
 
 mountAISettings(editSettings);
+window.YPlanner?.connect?.({
+  get state() { return state; },
+  get tab() { return tab; },
+  get researchFeed() { return researchFeed; },
+  get busy() { return savingPost || !ready; },
+  set busy(value) { savingPost = value; },
+  categories, themeCategories, replyLabels,
+  save: (...args) => window.save(...args), render: (...args) => window.render(...args), showToast, refreshSchedule, openComposer: (...args) => window.openComposer(...args), inferCategory,
+  postedHTML, researchPost, buildResearchTemplate, formatResearchImpressions, researchURL,
+});
 init();
