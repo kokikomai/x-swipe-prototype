@@ -1,0 +1,82 @@
+/*
+ * v17 gestures.css: swipe, tab and composer polish.
+ * Linked by app.js after style.css (index.html is unchanged). Everything here is an enhancement:
+ * without this file the app keeps working with style.css alone. Colors reuse the existing palette.
+ */
+
+/* Swipe rows: app.js writes --offset on every move while dragging; each snap gets its own timing. */
+.row-fg {
+  transition: transform var(--snap-ms, 180ms) var(--snap-ease, cubic-bezier(.25, .5, .3, 1));
+}
+.row .reveal {
+  transition: width var(--snap-ms, 180ms) var(--snap-ease, cubic-bezier(.25, .5, .3, 1));
+}
+.row.dragging .row-fg { transition: none; will-change: transform; }
+.row.dragging .reveal { transition: none; }
+
+/* The revealed actions grow with the pull, so no blank gap opens beside the post. */
+.row.swipe-sized .reveal-left { width: var(--reveal-left-width); }
+.row.swipe-sized .reveal-right { width: var(--reveal-right-width); }
+
+/* Deep left swipe past the threshold: the ボツ label moves to the post's edge; letting go applies it. */
+.row.is-deep-armed .reveal-right button {
+  padding-inline-start: 22px;
+  text-align: start;
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 55%);
+}
+
+/* ⋯ in the post's byline: tap alternative to swiping. */
+.row-more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -12px -10px -12px auto;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+.row-more svg { display: block; width: 18px; height: 18px; }
+.row-more[aria-expanded="true"] { background: #e8f5fd; color: var(--blue); }
+@media (hover: hover) {
+  .row-more:hover { background: #e8f5fd; color: var(--blue); }
+}
+
+/* The same action buttons as the swipe, shown under the post. */
+.row-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  border-radius: 15px;
+}
+.row-tray:focus-visible { outline: 2px solid #0869a9; outline-offset: 2px; }
+.row-tray button {
+  flex: 1 1 0;
+  min-width: 64px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 15px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* Focus moved with Tab stays clear of the sticky header and the bottom nav. */
+html { scroll-padding-block: 92px calc(var(--nav-height) + 12px); }
+
+/* Composer above the on-screen keyboard: app.js sizes it to the visual viewport. */
+#sheet.is-keyboard-open {
+  top: var(--composer-viewport-top, 0px);
+  bottom: auto;
+  height: var(--composer-viewport-height, 100dvh);
+}
+#sheet.is-keyboard-open .composer-toolbar {
+  min-height: 48px;
+  padding-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row-fg, .row .reveal { transition: none; }
+}

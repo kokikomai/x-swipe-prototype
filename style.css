@@ -157,7 +157,7 @@ a { color: var(--accent-text); text-underline-offset: .2em; }
 p { margin: 0; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-button:focus-visible, .row-fg:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+.row-fg:focus-visible, nav button:focus-visible, .category-filter button:focus-visible { outline-offset: -3px; }
 .visually-hidden, .composer-visually-hidden {
   position: absolute;
   width: 1px;
@@ -419,7 +419,6 @@ nav button[aria-current] svg { stroke-width: 2.3; }
 .reply-row .reveal-left button:first-child { flex: 92; }
 .reply-row .reveal-left button { flex: 62; }
 .reveal button { flex: 1; min-height: 44px; padding: 0; border-radius: 16px; font-size: 14px; font-weight: 700; }
-.reveal button:focus-visible { outline-offset: 2px; }
 .publish, .reply-publish { background-color: var(--accent-fill); color: var(--on-accent); }
 .quote-publish { background-color: var(--success-fill); color: #fff; }
 .reveal .edit, .reply-edit { border: 0; background-color: var(--fill); color: var(--text); }
@@ -678,7 +677,8 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
 .my-rules-chip > span { min-width: 0; padding-left: 14px; overflow-wrap: anywhere; }
 .my-rules button { min-width: 44px; min-height: 44px; padding: 0 16px; border-radius: 999px; }
 .my-rules-chip button { flex: none; padding: 0 14px; background-color: transparent; border-radius: 999px; font-variant-numeric: tabular-nums; }
-.my-rules-chip > span + button { padding-inline: 12px 14px; color: var(--muted); }
+.my-rules-chip > span + button { padding-inline: 12px 14px; }
+.my-rules-chip [data-remove-word], .my-rules-chip [data-remove-slot] { color: var(--muted); }
 .my-rules-form { display: flex; align-items: center; gap: 8px; }
 .my-rules-form :is(textarea, input) { flex: 1; }
 .my-rules :is(textarea, input[type="time"], select) {
@@ -803,8 +803,8 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
   animation: toast-in 220ms var(--ease-out);
 }
 #notice { grid-column: 1; padding-block: 4px; }
-.toast-local { grid-column: 1; margin-top: -2px; padding-bottom: 4px; color: var(--on-inverse-muted); font-size: 12px; }
-.toast-local:empty { display: none; }
+.toast-local { grid-column: 1; color: var(--on-inverse-muted); font-size: 12px; }
+.toast-local:not(:empty) { margin-top: -2px; padding-bottom: 4px; }
 #undo { grid-column: 2; grid-row: 1 / span 2; }
 #toast button {
   min-height: 44px;

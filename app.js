@@ -1,5 +1,18 @@
 'use strict';
 
+// v17: swipe, tab and composer styles live in gestures.css. app.js links it so index.html stays as is.
+const gestureStyles = new Promise(resolve => {
+  const existing = [...document.querySelectorAll('link[rel="stylesheet"]')]
+    .find(link => /(^|\/)gestures\.css(\?|$)/.test(link.getAttribute('href') || ''));
+  if (existing?.sheet) return resolve(true);
+  const link = existing || Object.assign(document.createElement('link'), { rel: 'stylesheet', href: './gestures.css?v=17' });
+  link.addEventListener('load', () => resolve(true), { once: true });
+  link.addEventListener('error', () => resolve(false), { once: true });
+  if (!existing) document.head.append(link);
+});
+// The first render waits briefly for those styles, but never depends on them.
+const gestureStylesReady = Promise.race([gestureStyles, new Promise(resolve => setTimeout(resolve, 500))]);
+
 const { author: sampleAuthor, postRules, samples } = window.SAMPLE_PROFILE;
 const { drafts, themeCategories, templates, completions } = samples;
 
@@ -403,10 +416,17 @@ function postTags(post) {
     + '</div>';
 }
 
-function sampleByline() {
+function sampleByline(extra = '') {
   return '<span class="avatar" aria-hidden="true">' + escapeHTML(Array.from(sampleAuthor.name)[0])
     + '</span><div class="post-body"><div class="byline"><strong>' + escapeHTML(sampleAuthor.name)
-    + '</strong><span class="handle">' + escapeHTML(sampleAuthor.handle) + '</span></div>';
+    + '</strong><span class="handle">' + escapeHTML(sampleAuthor.handle) + '</span>' + extra + '</div>';
+}
+
+// Tap alternative to swiping: opens the same actions as a row of buttons under the post.
+function rowMoreHTML(label) {
+  return '<button type="button" class="row-more" aria-expanded="false" aria-label="' + label + '">'
+    + '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true" focusable="false">'
+    + '<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>';
 }
 
 function foldedText(text) {
@@ -445,7 +465,7 @@ function rowHTML(post) {
     + '<div class="reveal reveal-left" inert><button type="button" class="publish" data-action="post">投稿</button>'
     + '<button type="button" class="edit" data-action="edit">編集</button></div>'
     + '<div class="reveal reveal-right" inert><button type="button" class="reject" data-action="reject">ボツ</button></div>'
-    + '<div class="row-fg" tabindex="0">' + sampleByline()
+    + '<div class="row-fg" tabindex="0" aria-describedby="row-gesture-hint">' + sampleByline(rowMoreHTML('この候補の操作'))
     + foldableTextHTML(post.text, foldKey) + postTags(post) + attachmentHTML(post) + quote + '</div></div></article>';
 }
 
@@ -493,8 +513,8 @@ function replyRowHTML(post) {
     + '<button type="button" class="reply-edit" data-action="edit" aria-label="返答案を編集">編集</button></div>'
     + '<div class="reveal reveal-right" inert>'
     + '<button type="button" class="reply-dismiss" data-action="dismiss" aria-label="返答案をボツにする">ボツ</button></div></div>'
-    + '<div class="row-fg" tabindex="0">' + (isReply ? origin : '')
-    + '<div class="reply-draft">' + sampleByline()
+    + '<div class="row-fg" tabindex="0" aria-describedby="row-gesture-hint">' + (isReply ? origin : '')
+    + '<div class="reply-draft">' + sampleByline(rowMoreHTML('この返答案の操作'))
     + (isReply ? '<p class="reply-context">返信先: ' + handle + '</p>' : '')
     + foldableTextHTML(post.text, foldKey + ':draft') + modeNote
     + attachmentHTML(post) + (isReply ? '' : origin) + '</div></div></div></article>';
@@ -1415,6 +1435,9 @@ function renderResearch() {
 }
 
 function render() {
+  // Rows are rebuilt below, so any drag, open row or action tray on the old ones ends here.
+  cancelGesture();
+  closeTray();
   closeRow();
   let visiblePosts = [];
   updateReplyCount();
@@ -1468,14 +1491,40 @@ function render() {
   if (settings) mountAISettings(settings);
 }
 
-function switchTab(next) {
+// v17: each tab keeps its own scroll position and the horizontal position of its filter chips.
+const tabScroll = new Map();
+const filterScroll = new Map();
+
+function filterScrollers() {
+  return [categoryFilter, replyFilter, ...main.querySelectorAll('.research-filters')].filter(scroller => scroller.id);
+}
+
+function rememberTabView() {
+  tabScroll.set(tab, window.scrollY);
+  for (const scroller of filterScrollers()) {
+    if (!scroller.hidden) filterScroll.set(scroller.id, scroller.scrollLeft);
+  }
+}
+
+function restoreFilterScroll() {
+  for (const scroller of filterScrollers()) {
+    if (!scroller.hidden && filterScroll.has(scroller.id)) scroller.scrollLeft = filterScroll.get(scroller.id);
+  }
+}
+
+// restoreScroll: returning to a tab from the nav. Tapping the current tab again, or opening
+// a tab to show newly added posts, starts at the top.
+function switchTab(next, { restoreScroll = false } = {}) {
+  const changed = next !== tab;
+  if (changed && ready) rememberTabView();
   tab = next;
   for (const button of nav.querySelectorAll('button')) {
     if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
   render();
-  window.scrollTo(0, 0);
+  restoreFilterScroll();
+  window.scrollTo(0, restoreScroll && changed ? tabScroll.get(next) ?? 0 : 0);
 }
 
 function generateTexts(template, ending, target, tone = 'auto') {
@@ -1566,66 +1615,224 @@ function updateReplyCount() {
   replyCount.hidden = !state.replies.length;
 }
 
+// v17 swipe rows: the post follows the finger 1:1, gives with resistance past its actions and snaps
+// with an easing that starts at the release speed. Only a deep LEFT swipe acts by itself, and only with
+// the local ボツ decision (reject / dismiss) that the toast can undo. Publishing actions
+// (投稿・リプ・引用) always need a tap on their own button.
+const swipe = {
+  slop: 9, // px before the drag direction is decided
+  axis: 1.2, // horizontal has to win by this ratio
+  openRatio: 0.4, // a short pull past this share of the actions opens them
+  flick: 0.4, // px/ms that opens or closes regardless of distance
+  sampleWindow: 80, // ms of movement used for the release speed
+  rubber: 0.55, // resistance curve (smaller is stiffer)
+  stretch: 72, // px of give past the right-swipe actions
+  deepRatio: 0.5, // share of the row width for a deep left swipe
+  deepMin: 64, // ...but at least this far past the ボツ button
+  deepRelease: 16, // px back before an armed deep swipe disarms
+  verticalCancel: 64, // px of mostly vertical drift that cancels a swipe
+};
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let openTray = null;
+let trayCount = 0;
+
+const rowHint = document.createElement('p');
+rowHint.id = 'row-gesture-hint';
+rowHint.hidden = true;
+rowHint.textContent = '左右の矢印キーで操作ボタンを表示します。Escキーで閉じます。';
+document.body.append(rowHint);
+undoButton.setAttribute('aria-keyshortcuts', 'Control+Z Meta+Z');
+
 function rightWidth(row) {
   return row.classList.contains('reply-row') ? widths.replyRight : widths.right;
 }
 
 function setOffset(row, offset) {
   row.style.setProperty('--offset', offset + 'px');
+  // The revealed actions grow with the pull so no gap opens next to the post (see gestures.css).
+  row.classList.add('swipe-sized');
+  row.style.setProperty('--reveal-left-width', Math.max(rightWidth(row), offset) + 'px');
+  row.style.setProperty('--reveal-right-width', Math.max(widths.left, -offset) + 'px');
 }
 
-function reveal(row, offset) {
+// Moves the post to a resting offset. velocity (px/ms) is the finger's speed when it was let go.
+function snapRow(row, target, velocity = 0) {
+  const from = parseFloat(row.style.getPropertyValue('--offset')) || 0;
+  const distance = Math.abs(target - from);
+  let duration = 0;
+  let ease = 'cubic-bezier(.25, .5, .3, 1)';
+  if (!reducedMotion.matches && distance >= 1) {
+    duration = Math.min(300, Math.max(150, 120 + distance / 2));
+    const toward = Math.sign(target - from) * velocity;
+    if (toward > 0.05) {
+      // Start at the finger's speed so the post neither jerks nor stalls on release.
+      duration = Math.max(110, Math.min(duration, distance / toward * 4));
+      const lift = Math.min(1, Math.max(0.5, toward * duration / distance / 4));
+      ease = 'cubic-bezier(.25, ' + lift.toFixed(3) + ', .3, 1)';
+    }
+  }
+  row.style.setProperty('--snap-ms', Math.round(duration) + 'ms');
+  row.style.setProperty('--snap-ease', ease);
+  setOffset(row, target);
+}
+
+function reveal(row, offset, velocity = 0) {
   for (const panel of row.querySelectorAll('.reveal')) {
     panel.inert = !(offset > 0 && panel.classList.contains('reveal-left')
       || offset < 0 && panel.classList.contains('reveal-right'));
   }
-  setOffset(row, offset);
-  openRow = offset ? { row, offset } : null;
+  snapRow(row, offset, velocity);
+  openRow = offset ? { row, offset, scrollY: window.scrollY } : null;
 }
 
 function closeRow() {
   if (openRow) reveal(openRow.row, 0);
 }
 
+function rubberBand(distance, dimension) {
+  return (1 - 1 / (distance * swipe.rubber / dimension + 1)) * dimension;
+}
+
+function unRubberBand(stretch, dimension) {
+  const ratio = Math.min(stretch / dimension, 0.95);
+  return (1 / (1 - ratio) - 1) * dimension / swipe.rubber;
+}
+
+// Finger travel -> on-screen offset. Right swipes give a little past their actions;
+// left swipes follow freely up to the row width so a deep swipe can be seen coming.
+function swipeOffset(current, raw) {
+  if (raw > current.leftLimit) return current.leftLimit + rubberBand(raw - current.leftLimit, swipe.stretch);
+  if (raw < -current.width) return -current.width - rubberBand(-current.width - raw, swipe.stretch / 3);
+  return raw;
+}
+
+function swipeRaw(current, offset) {
+  if (offset > current.leftLimit) return current.leftLimit + unRubberBand(offset - current.leftLimit, swipe.stretch);
+  if (offset < -current.width) return -current.width - unRubberBand(-current.width - offset, swipe.stretch / 3);
+  return offset;
+}
+
+function haptic(duration) {
+  // Optional: vibrate only where supported and once the page has been tapped.
+  if (typeof navigator.vibrate !== 'function' || navigator.userActivation?.hasBeenActive === false) return;
+  try { navigator.vibrate(duration); } catch { /* Vibration is a bonus, never required. */ }
+}
+
+function armDeepSwipe(current, offset) {
+  const distance = -offset;
+  const armed = current.armed ? distance > current.deepAt - swipe.deepRelease : distance >= current.deepAt;
+  if (armed === current.armed) return;
+  current.armed = armed;
+  current.row.classList.toggle('is-deep-armed', armed);
+  if (armed) haptic(10);
+}
+
+function adjacentRow(row) {
+  for (const step of ['nextElementSibling', 'previousElementSibling']) {
+    for (let item = row[step]; item; item = item[step]) {
+      if (item.matches('.row') && !item.inert) return item;
+    }
+  }
+  return null;
+}
+
+function focusNextRow(row) {
+  adjacentRow(row)?.querySelector('.row-fg').focus({ preventScroll: true });
+}
+
+// Scrolls the page just enough to show element between the sticky header and the bottom nav.
+function revealInViewport(element) {
+  const rect = element.getBoundingClientRect();
+  const top = document.querySelector('header').getBoundingClientRect().bottom + 8;
+  const bottom = Math.min(window.innerHeight, nav.getBoundingClientRect().top) - 8;
+  if (rect.bottom > bottom) window.scrollBy(0, Math.min(rect.bottom - bottom, rect.top - top));
+  else if (rect.top < top) window.scrollBy(0, rect.top - top);
+}
+
+function cancelGesture() {
+  const current = gesture;
+  gesture = null;
+  if (current?.mode !== 'horizontal') return;
+  const { row, id } = current;
+  row.classList.remove('dragging', 'is-deep-armed');
+  try {
+    if (row.hasPointerCapture(id)) row.releasePointerCapture(id);
+  } catch { /* The pointer is already gone. */ }
+  if (row.isConnected) reveal(row, openRow?.row === row ? openRow.offset : 0);
+}
+
 function startPointer(event) {
   dragged = false;
-  if (lightbox.open || !event.isPrimary || event.button !== 0 || gesture) return;
-  if (event.target.closest('.show-more-btn')) return;
+  if (!ready || savingPost || sheet.open || lightbox.open || !event.isPrimary || event.button !== 0 || gesture) return;
+  if (event.target.closest('.show-more-btn, .row-more, .row-tray')) return;
   const row = event.target.closest('.row-fg')?.closest('.row');
-  if (!row) return;
+  if (!row || row.inert) return;
   gesture = {
     row, id: event.pointerId, x: event.clientX, y: event.clientY,
-    base: openRow?.row === row ? openRow.offset : 0,
-    mode: null, samples: [{ x: event.clientX, time: event.timeStamp }],
+    mode: null, samples: [], armed: false,
   };
 }
 
 function movePointer(event) {
   const current = gesture;
   if (!current || current.id !== event.pointerId) return;
+  if (!current.row.isConnected || sheet.open || lightbox.open) {
+    cancelGesture();
+    return;
+  }
   const dx = event.clientX - current.x;
   const dy = event.clientY - current.y;
   if (!current.mode) {
-    if (Math.hypot(dx, dy) < 9) return;
-    current.mode = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'horizontal' : 'vertical';
+    if (Math.hypot(dx, dy) < swipe.slop) return;
+    current.mode = Math.abs(dx) > Math.abs(dy) * swipe.axis ? 'horizontal' : 'vertical';
     dragged = true;
-    if (current.mode === 'horizontal') {
-      if (openRow?.row !== current.row) closeRow();
-      const fg = current.row.querySelector('.row-fg');
-      // Start at the current visual position if a snap is still running.
-      current.base = new DOMMatrixReadOnly(getComputedStyle(fg).transform).m41;
-      current.row.classList.add('dragging');
-      current.row.setPointerCapture(event.pointerId);
-    }
+    if (current.mode !== 'horizontal') return;
+    const { row } = current;
+    if (openRow?.row !== row) closeRow();
+    closeTray();
+    // Pick the post up exactly where it is on screen (even mid-snap) so it never jumps.
+    const visual = new DOMMatrixReadOnly(getComputedStyle(row.querySelector('.row-fg')).transform).m41;
+    current.width = row.clientWidth;
+    current.leftLimit = rightWidth(row);
+    current.deepAt = Math.min(current.width - 40,
+      Math.max(widths.left + swipe.deepMin, current.width * swipe.deepRatio));
+    current.raw = swipeRaw(current, visual);
+    current.originX = event.clientX;
+    current.offset = visual;
+    current.samples.push({ x: visual, time: event.timeStamp });
+    row.classList.add('dragging');
+    try { row.setPointerCapture(event.pointerId); } catch { /* The pointer already ended. */ }
   }
 
   if (current.mode !== 'horizontal') return;
   if (event.cancelable) event.preventDefault();
-  const offset = Math.max(-widths.left, Math.min(rightWidth(current.row), current.base + dx));
+  // Ending up mostly above or below the start means "never mind": put the row back.
+  if (Math.abs(dy) > swipe.verticalCancel && Math.abs(dy) > Math.abs(dx)) {
+    cancelGesture();
+    return;
+  }
+  const coalesced = event.getCoalescedEvents?.() || [];
+  for (const sample of coalesced.length ? coalesced : [event]) {
+    current.samples.push({
+      x: swipeOffset(current, current.raw + sample.clientX - current.originX), time: sample.timeStamp,
+    });
+  }
+  while (current.samples.length > 2 && event.timeStamp - current.samples[0].time > swipe.sampleWindow) {
+    current.samples.shift();
+  }
+  const offset = swipeOffset(current, current.raw + event.clientX - current.originX);
   current.offset = offset;
   setOffset(current.row, offset);
-  current.samples.push({ x: event.clientX, time: event.timeStamp });
-  while (current.samples.length > 2 && event.timeStamp - current.samples[0].time > 90) current.samples.shift();
+  armDeepSwipe(current, offset);
+}
+
+function releaseVelocity(samples, time) {
+  const recent = samples.filter(sample => time - sample.time <= swipe.sampleWindow);
+  if (recent.length < 2) return 0;
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const elapsed = last.time - first.time;
+  return elapsed >= 8 ? (last.x - first.x) / elapsed : 0;
 }
 
 function finishPointer(event) {
@@ -1636,23 +1843,108 @@ function finishPointer(event) {
   gesture = null;
   if (current.mode !== 'horizontal') return;
 
-  const { row, offset, samples } = current;
+  const { row, offset } = current;
   if (event.type === 'pointerup' && event.cancelable) event.preventDefault();
   row.classList.remove('dragging');
-  if (event.type !== 'pointerup') {
-    setOffset(row, openRow?.row === row ? openRow.offset : 0);
+  if (event.type !== 'pointerup' || !row.isConnected) {
+    // Taken over by the browser (scroll, zoom, system gesture): never act, just go back.
+    row.classList.remove('is-deep-armed');
+    if (row.isConnected) reveal(row, openRow?.row === row ? openRow.offset : 0);
     return;
   }
 
-  const width = offset > 0 ? rightWidth(row) : widths.left;
-  const sample = samples[0];
-  const elapsed = event.timeStamp - sample.time;
-  const velocity = elapsed > 0 && elapsed <= 110 ? (event.clientX - sample.x) / elapsed : 0;
+  current.samples.push({ x: offset, time: event.timeStamp });
+  const velocity = releaseVelocity(current.samples, event.timeStamp);
+  if (current.armed) {
+    commitDeepSwipe(row, velocity);
+    return;
+  }
   const direction = Math.sign(offset);
-  const projectedSpeed = velocity * direction;
-  const shouldOpen = offset !== 0 && (projectedSpeed > 0.5
-    || (projectedSpeed >= -0.5 && Math.abs(offset) > width * 0.4));
-  reveal(row, shouldOpen ? width * direction : 0);
+  const width = offset > 0 ? rightWidth(row) : widths.left;
+  const outward = velocity * direction;
+  const shouldOpen = direction !== 0 && (outward > swipe.flick
+    || (outward >= -swipe.flick && Math.abs(offset) > width * swipe.openRatio));
+  reveal(row, shouldOpen ? width * direction : 0, velocity);
+}
+
+// A deep left swipe: the same local ボツ decision as the button, with the same undo toast.
+async function commitDeepSwipe(row, velocity) {
+  const isReply = row.classList.contains('reply-row');
+  const list = isReply ? state.replies : state.candidates;
+  const index = list.findIndex(post => post.id === row.dataset.id);
+  if (!ready || savingPost || sheet.open || lightbox.open || row.inert || index < 0) {
+    row.classList.remove('is-deep-armed');
+    reveal(row, 0, velocity);
+    return;
+  }
+  const hadFocus = row.contains(document.activeElement);
+  if (openRow?.row === row) openRow = null;
+  if (hadFocus) focusNextRow(row);
+  // inert blocks a second swipe or tap on this row while it is being decided.
+  row.inert = true;
+  snapRow(row, -row.clientWidth, velocity);
+  savingPost = true;
+  let decided = false;
+  try {
+    decided = await decide(row, isReply ? 'dismiss' : 'reject', list[index], index, isReply);
+  } finally {
+    savingPost = false;
+  }
+  if (decided || !row.isConnected) return;
+  // Not saved (decide already showed why): bring the post back.
+  row.inert = false;
+  row.classList.remove('is-deep-armed');
+  reveal(row, 0);
+}
+
+function closeTray({ restoreFocus = false } = {}) {
+  const current = openTray;
+  if (!current) return;
+  openTray = null;
+  const hadFocus = current.tray.contains(document.activeElement);
+  current.tray.remove();
+  current.button.setAttribute('aria-expanded', 'false');
+  current.button.removeAttribute('aria-controls');
+  if ((restoreFocus || hadFocus) && current.button.isConnected) current.button.focus({ preventScroll: true });
+}
+
+function toggleTray(button) {
+  const row = button.closest('.row');
+  if (!row || row.inert || gesture?.mode === 'horizontal') return;
+  if (openTray?.button === button) {
+    closeTray({ restoreFocus: true });
+    return;
+  }
+  closeRow();
+  closeTray();
+  const tray = document.createElement('div');
+  tray.className = 'row-tray';
+  tray.id = 'row-tray-' + ++trayCount;
+  tray.tabIndex = -1;
+  tray.setAttribute('role', 'group');
+  tray.setAttribute('aria-label', button.getAttribute('aria-label'));
+  // Copies of the swipe buttons (labels, colors, data-action), so a tap runs exactly the same code.
+  for (const action of row.querySelectorAll('.reveal button[data-action]')) tray.append(action.cloneNode(true));
+  (button.closest('.post-body') || row.querySelector('.row-fg')).append(tray);
+  button.setAttribute('aria-expanded', 'true');
+  button.setAttribute('aria-controls', tray.id);
+  openTray = { row, tray, button };
+  revealInViewport(tray);
+  tray.focus({ preventScroll: true });
+}
+
+// The undo toast stays while it is pointed at or focused, so its button can be reached.
+// (Tracked with pointer events, not :hover, which sticks after a tap on iOS.)
+let toastDeadline = 0;
+let toastRemaining = 0;
+let toastPaused = false;
+let toastPointer = false;
+
+function hideToast() {
+  toast.hidden = true;
+  undoAction = null;
+  undoImages = [];
+  cleanMedia();
 }
 
 function showToast(message, label, action) {
@@ -1664,13 +1956,37 @@ function showToast(message, label, action) {
   undoButton.textContent = label || '';
   undoButton.hidden = !action;
   toast.hidden = false;
-  toastTimer = setTimeout(() => {
-    toast.hidden = true;
-    undoAction = null;
-    undoImages = [];
-    cleanMedia();
-  }, 5000);
+  toastPaused = false;
+  toastDeadline = Date.now() + 5000;
+  toastTimer = setTimeout(hideToast, 5000);
+  if (toastPointer || toast.contains(document.activeElement)) pauseToast();
 }
+
+function pauseToast() {
+  if (toast.hidden || toastPaused) return;
+  toastPaused = true;
+  clearTimeout(toastTimer);
+  toastRemaining = Math.max(2000, toastDeadline - Date.now());
+}
+
+function resumeToast() {
+  if (!toastPaused || toast.hidden || toastPointer || toast.contains(document.activeElement)) return;
+  toastPaused = false;
+  toastDeadline = Date.now() + toastRemaining;
+  toastTimer = setTimeout(hideToast, toastRemaining);
+}
+
+toast.addEventListener('pointerenter', () => {
+  toastPointer = true;
+  pauseToast();
+});
+toast.addEventListener('pointerleave', () => {
+  toastPointer = false;
+  resumeToast();
+});
+toast.addEventListener('focusin', pauseToast);
+// Wait until focus has landed, so moving within the toast does not restart the timer.
+toast.addEventListener('focusout', () => setTimeout(resumeToast));
 
 function renderSlots(selected) {
   const { slots } = state.rules;
@@ -1746,24 +2062,52 @@ async function decide(row, action, post, index, isReply) {
     list.splice(index, 0, removed);
     return false;
   }
-  if (row) animateRemoval(row);
   openRow = null;
+  if (row) {
+    // The action tray leaves together with its row.
+    if (openTray?.row === row) openTray = null;
+    // Keyboard users continue on the next post instead of losing focus.
+    if (row.contains(document.activeElement)) focusNextRow(row);
+    animateRemoval(row);
+  }
   updateReplyCount();
   refreshSchedule();
   const message = rejected ? 'ボツにしました' : isReply ? replyLabels[action] + 'しました'
     : post.slot ? post.slot + 'に予約しました' : '投稿しました';
   showToast(message, rejected ? '元に戻す' : '取り消す', async () => {
-    if (entry) state.posted.splice(state.posted.indexOf(entry), 1);
-    list.splice(index, 0, removed);
+    // Other posts may have been decided since, so never splice with a stale position.
+    const postedAt = entry ? state.posted.indexOf(entry) : -1;
+    if (postedAt >= 0) state.posted.splice(postedAt, 1);
+    const at = Math.min(index, list.length);
+    list.splice(at, 0, removed);
     if (!await save()) {
-      list.splice(index, 1);
-      if (entry) state.posted.push(entry);
+      list.splice(at, 1);
+      if (postedAt >= 0) state.posted.push(entry);
     }
     refreshSchedule();
     render();
+    restoreUndoneRow(removed.id);
   });
   undoImages = removed.images || [];
   return true;
+}
+
+// After an undo the post comes back in place; focus follows it when the toast button disappeared.
+function restoreUndoneRow(id) {
+  if (sheet.open) return;
+  const row = [...main.querySelectorAll('.row')].find(item => item.dataset.id === id);
+  if (!row) return;
+  const active = document.activeElement;
+  if (!active || active === document.body) {
+    row.querySelector('.row-fg').focus({ preventScroll: true });
+    revealInViewport(row);
+  }
+  if (!reducedMotion.matches) {
+    const height = row.getBoundingClientRect().height;
+    row.animate([{ height: '0px', opacity: 0 }, { height: height + 'px', opacity: 1 }], {
+      duration: 180, easing: 'ease-out',
+    });
+  }
 }
 
 document.addEventListener('pointerdown', startPointer);
@@ -1771,6 +2115,28 @@ window.addEventListener('pointermove', movePointer, { passive: false });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   window.addEventListener(type, finishPointer);
 }
+// Like native lists, scrolling the page puts an open row away.
+window.addEventListener('scroll', () => {
+  if (openRow && !gesture && Math.abs(window.scrollY - openRow.scrollY) > 24) closeRow();
+}, { passive: true });
+// Keyboard focus leaving a row closes its actions (taps elsewhere are handled on click).
+main.addEventListener('focusout', event => {
+  const row = event.target.closest('.row');
+  const next = event.relatedTarget;
+  if (!row || !next || row.contains(next)) return;
+  if (openRow?.row === row && !gesture) closeRow();
+  if (openTray?.row === row) closeTray();
+});
+// Keyboard alternative to the toast button: Ctrl+Z / ⌘Z while 元に戻す・取り消す is shown.
+document.addEventListener('keydown', event => {
+  if (event.key?.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey
+    || event.altKey || event.isComposing) return;
+  if (toast.hidden || undoButton.hidden || !undoAction || !ready || savingPost || sheet.open || lightbox.open) return;
+  // Text fields keep their own undo.
+  if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  event.preventDefault();
+  undoButton.click();
+});
 
 for (const type of ['click', 'submit', 'change', 'cancel', 'paste']) {
   document.addEventListener(type, event => {
@@ -1831,9 +2197,126 @@ function updateCharacterRing() {
 }
 
 function resizeCopy() {
+  // Shrinking to 'auto' for a moment would clamp the scroll position, so keep it across the measure.
+  const scrollTop = composerScroll.scrollTop;
   copy.style.height = 'auto';
   copy.style.height = copy.scrollHeight + 'px';
+  composerScroll.scrollTop = scrollTop;
 }
+
+// v17: the composer follows the on-screen keyboard (visualViewport), so its toolbar sits right above
+// the keyboard, and the caret or focused field is scrolled into view inside the composer only.
+let composerViewportFrame = 0;
+let composerCaretFrame = 0;
+let composerSession = 0;
+let composerReturn = null;
+const caretMirrorProperties = ['box-sizing', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-style',
+  'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant', 'font-stretch', 'font-feature-settings',
+  'letter-spacing', 'word-spacing', 'line-height', 'text-transform', 'text-indent', 'text-align', 'tab-size',
+  'white-space', 'word-break', 'overflow-wrap', 'line-break'];
+
+function resetComposerViewport() {
+  sheet.classList.remove('is-keyboard-open');
+  sheet.style.removeProperty('--composer-viewport-top');
+  sheet.style.removeProperty('--composer-viewport-height');
+}
+
+function scheduleComposerViewport() {
+  if (!composerViewportFrame) composerViewportFrame = requestAnimationFrame(syncComposerViewport);
+}
+
+function syncComposerViewport() {
+  composerViewportFrame = 0;
+  const viewport = window.visualViewport;
+  if (!sheet.open || !viewport) {
+    resetComposerViewport();
+    return;
+  }
+  // Pinch zoom also shrinks the visual viewport; only follow the keyboard.
+  if (Math.abs(viewport.scale - 1) < 0.01 && window.innerHeight - viewport.height > 120) {
+    sheet.style.setProperty('--composer-viewport-top', viewport.offsetTop + 'px');
+    sheet.style.setProperty('--composer-viewport-height', viewport.height + 'px');
+    sheet.classList.add('is-keyboard-open');
+  } else {
+    resetComposerViewport();
+  }
+  keepComposerFocusVisible();
+}
+
+function scheduleComposerCaret() {
+  if (!composerCaretFrame) {
+    composerCaretFrame = requestAnimationFrame(() => {
+      composerCaretFrame = 0;
+      keepComposerFocusVisible();
+    });
+  }
+}
+
+// Where the caret is in the auto-growing textarea, measured with an invisible copy of its text.
+function caretRect(textarea) {
+  const rect = textarea.getBoundingClientRect();
+  const style = getComputedStyle(textarea);
+  const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.45;
+  const end = textarea.selectionEnd;
+  if (end == null || end >= textarea.value.length) {
+    const bottom = rect.bottom - parseFloat(style.paddingBottom) - parseFloat(style.borderBottomWidth);
+    return { top: bottom - lineHeight, bottom };
+  }
+  const mirror = document.createElement('div');
+  for (const property of caretMirrorProperties) mirror.style.setProperty(property, style.getPropertyValue(property));
+  for (const [property, value] of [['position', 'absolute'], ['visibility', 'hidden'], ['top', '0'],
+    ['left', '-10000px'], ['width', rect.width + 'px'], ['height', 'auto'], ['overflow', 'hidden']]) {
+    mirror.style.setProperty(property, value);
+  }
+  mirror.textContent = textarea.value.slice(0, end);
+  const marker = document.createElement('span');
+  marker.textContent = '​';
+  mirror.append(marker);
+  sheet.append(mirror);
+  const top = rect.top + parseFloat(style.borderTopWidth) + marker.offsetTop - textarea.scrollTop;
+  mirror.remove();
+  return { top, bottom: top + lineHeight };
+}
+
+function keepComposerFocusVisible() {
+  const active = document.activeElement;
+  if (!sheet.open || !active || !composerScroll.contains(active)) return;
+  const area = composerScroll.getBoundingClientRect();
+  const { top, bottom } = active === copy ? caretRect(copy) : active.getBoundingClientRect();
+  const margin = 16;
+  // Scroll the composer itself, never the page behind it, and keep the top of tall fields visible.
+  if (bottom > area.bottom - margin) {
+    composerScroll.scrollTop += Math.min(bottom - area.bottom + margin, top - area.top - margin);
+  } else if (top < area.top + margin) {
+    composerScroll.scrollTop -= area.top + margin - top;
+  }
+}
+
+function rowFocusTarget(id) {
+  const row = [...main.querySelectorAll('.row')].find(item => item.dataset.id === id);
+  if (!row) return null;
+  // A decided post is collapsing: continue with its neighbour.
+  return (row.inert ? adjacentRow(row) : row)?.querySelector('.row-fg') || null;
+}
+
+// When the composer closes, focus returns to where it was opened from, or to the same post
+// if the list was redrawn while it was open.
+function restoreComposerFocus(info) {
+  const active = document.activeElement;
+  if (active && active !== document.body) return;
+  const { opener } = info;
+  let target = opener?.isConnected && opener !== document.body && !opener.closest('[inert]') ? opener : null;
+  if (!target && info.research) {
+    target = main.querySelector('.research-create[data-item-id="' + CSS.escape(info.research) + '"]');
+  }
+  target ??= rowFocusTarget(info.id);
+  target?.focus({ preventScroll: true });
+}
+
+window.visualViewport?.addEventListener('resize', scheduleComposerViewport);
+window.visualViewport?.addEventListener('scroll', scheduleComposerViewport);
+sheet.addEventListener('focusin', scheduleComposerViewport);
 
 function updateComposer() {
   const mode = editing.isReply ? editor.elements.replyMode.value : 'post';
@@ -1899,6 +2382,10 @@ function renderComposerResearch(origin, notice) {
 }
 
 function openComposer(post, isReply, research) {
+  composerReturn = {
+    session: ++composerSession, id: post.id, research: research ? post.origin?.id : null,
+    opener: document.activeElement, tab, scrollY: window.scrollY,
+  };
   editing = {
     id: post.id, isReply,
     origin: isReply ? post.body : research ? post.origin.summaryJa : undefined,
@@ -1959,6 +2446,12 @@ document.addEventListener('click', async event => {
     button.textContent = expanded ? '折りたたむ' : 'もっと見る';
     button.classList.toggle('is-less', expanded);
     button.setAttribute('aria-expanded', String(expanded));
+    if (!expanded) {
+      // Folding a long post can pull its start under the header: bring it back into view.
+      const top = paragraph.getBoundingClientRect().top;
+      const headerBottom = document.querySelector('header').getBoundingClientRect().bottom;
+      if (top < headerBottom) window.scrollBy(0, top - headerBottom - 8);
+    }
     return;
   }
   const attachment = button?.closest('.attachments');
@@ -1967,7 +2460,7 @@ document.addEventListener('click', async event => {
     if (!row?.inert) openLightbox(attachmentImages.get(attachment), Number(button.dataset.imageIndex));
     return;
   }
-  if (button?.dataset.tab) switchTab(button.dataset.tab);
+  if (button?.dataset.tab) switchTab(button.dataset.tab, { restoreScroll: true });
   if (button?.parentElement === categoryFilter && button.dataset.category !== selectedCategory) {
     selectedCategory = button.dataset.category;
     render();
@@ -2007,19 +2500,50 @@ document.addEventListener('click', async event => {
   }
 });
 
+// The ⋯ button opens the action tray; a tap anywhere else closes it. Registered after the handler
+// above, so a click that ended a drag arrives here already marked with defaultPrevented.
+document.addEventListener('click', event => {
+  if (event.defaultPrevented) return;
+  const more = event.target.closest?.('.row-more');
+  if (more && main.contains(more)) toggleTray(more);
+  else if (openTray && !openTray.row.contains(event.target)) closeTray();
+});
+
+// Keyboard alternative to swiping: ← / → move the post like a swipe (→ shows 投稿・編集 or
+// リプ・引用・編集, ← shows ボツ, the opposite arrow closes again); Esc closes and returns to the post.
 main.addEventListener('keydown', event => {
   const row = event.target.closest('.row');
   if (!row) return;
   if (event.key === 'Escape') {
+    if (openTray?.row === row) {
+      event.preventDefault();
+      closeTray({ restoreFocus: true });
+      return;
+    }
     closeRow();
-    row.querySelector('.row-fg').focus();
+    row.querySelector('.row-fg').focus({ preventScroll: true });
+    return;
   }
-  if (!event.target.classList.contains('row-fg') || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)
+    || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const fg = row.querySelector('.row-fg');
+  const inPanel = event.target.closest('.reveal');
+  if (event.target !== fg && !inPanel) return;
   event.preventDefault();
-  closeRow();
-  const offset = event.key === 'ArrowRight' ? rightWidth(row) : -widths.left;
-  reveal(row, offset);
-  row.querySelector(offset > 0 ? '.reveal-left button' : '.reveal-right button').focus();
+  if (gesture || row.inert) return;
+  const step = event.key === 'ArrowRight' ? 1 : -1;
+  const offset = openRow?.row === row ? openRow.offset : 0;
+  if (offset && Math.sign(offset) !== step) {
+    closeRow();
+    fg.focus({ preventScroll: true });
+    return;
+  }
+  if (!offset) {
+    closeRow();
+    closeTray();
+    reveal(row, step > 0 ? rightWidth(row) : -widths.left);
+  }
+  if (!inPanel) row.querySelector(step > 0 ? '.reveal-left button' : '.reveal-right button').focus({ preventScroll: true });
 });
 
 copy.addEventListener('input', () => {
@@ -2028,6 +2552,7 @@ copy.addEventListener('input', () => {
   copy.setCustomValidity('');
   pendingPublish = null;
   renderPostCheck(editing?.origin);
+  scheduleComposerCaret();
 });
 document.querySelector('#close-sheet').addEventListener('click', () => sheet.close());
 editor.addEventListener('submit', async event => {
@@ -2134,6 +2659,7 @@ async function init() {
       await save(useServer && syncMigration);
     }
   }
+  await gestureStylesReady;
   switchTab(tab);
   refreshSchedule();
   ready = true;
@@ -2252,6 +2778,10 @@ function renderImageEditor() {
       images.splice(index, 1);
       imageNotice('');
       renderImageEditor();
+      // The pressed × is gone with the redraw: keep focus inside the composer.
+      const removes = imageList.querySelectorAll('.image-remove');
+      (removes[Math.min(index, removes.length - 1)] || document.querySelector('#choose-images'))
+        .focus({ preventScroll: true });
     });
     thumb.append(preview, remove);
     return thumb;
@@ -2431,6 +2961,16 @@ sheet.addEventListener('close', () => {
   cleanMedia();
   imageList.replaceChildren();
   refreshAISettings(editSettings);
+  cancelAnimationFrame(composerViewportFrame);
+  cancelAnimationFrame(composerCaretFrame);
+  composerViewportFrame = composerCaretFrame = 0;
+  resetComposerViewport();
+  const info = composerReturn;
+  composerReturn = null;
+  if (info?.session !== composerSession) return;
+  // iOS can scroll the page under the composer while the keyboard is up.
+  if (info.tab === tab && Math.abs(window.scrollY - info.scrollY) > 1) window.scrollTo(0, info.scrollY);
+  restoreComposerFocus(info);
 });
 
 function savedModel(settings, provider) {
