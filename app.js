@@ -1255,7 +1255,9 @@ function researchCard(item) {
   create.dataset.itemId = item.id;
   const status = researchElement('p', 'research-handle research-draft-status');
   status.setAttribute('role', 'status');
-  create.addEventListener('click', () => createPostFromResearch(item, create, status));
+  // blend.js があれば「過去投稿 × トレンドで3案」を開く（履歴がなければ、取り込みか従来の1案を選ぶ画面）。なければ従来どおり1案。
+  const single = () => createPostFromResearch(item, create, status);
+  create.addEventListener('click', () => window.YBlend?.create?.(item, single) || single());
   const add = researchButton('候補に追加', 'research-secondary');
   add.addEventListener('click', () => addResearchCandidate(item));
   actions.append(create, add);
@@ -1462,7 +1464,7 @@ function render() {
       ? 'よく採用しているのは「' + favorites.join('」「') + '」です。'
       : '投稿すると、よく採用するカテゴリーがここに表示されます。';
     main.innerHTML = '<section class="learn">' + summary + '<p>' + adoption + '</p>'
-      + '<button type="button" class="publish" data-action="generate">学習を反映して新しい案を3本つくる</button></section>' + myRulesHTML() + brainHTML()
+      + '<button type="button" class="edit" data-action="generate">テンプレートから3案</button></section>' + myRulesHTML() + brainHTML()
       + '<details class="ai-settings learn-ai-settings" id="ai-settings"></details>';
   }
   const rulesPanel = main.querySelector('.my-rules');
@@ -1471,7 +1473,9 @@ function render() {
   const settings = main.querySelector('#ai-settings');
   if (settings) mountAISettings(settings);
   window.YCoach?.afterRender?.(tab);
+  if (tab === 'learn') window.YHistory?.mount?.();
   window.YPlanner?.afterRender?.(tab);
+  window.YBlend?.afterRender?.(tab);
 }
 
 // v17: each tab keeps its own scroll position and the horizontal position of its filter chips.
