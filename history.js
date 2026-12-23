@@ -2,15 +2,21 @@
 
 /*
  * v25 自分の過去の投稿（学習用の履歴）: 取り込み・保存・一覧の管理だけを受け持つ。
- * 公開: window.YHistory.list() / owner() / mount() / open()。データや選択が変わると window に "yhistorychange" を送る。
+ * 公開: window.YHistory.list() / owner() / mount() / open() / applyMetrics()。データや選択が変わると window に "yhistorychange" を送る。
  *   list(): 選んだ履歴のうち、除外していない自分の投稿（返信・リポスト・引用なし）を新しい順に返す。
  *     { id, text, createdAt（ISO 8601。不明は ""）, impressions, likes, reposts, replies（数。不明は null） }
  *   owner(): Xの履歴は @ なしのアカウント名か、/api/history が返した数字だけのXのID（19桁まで）、Yの採用記録は "y-local"、選んでいなければ ""。
+ *   applyMetrics(ownerId, rows): cloud.js 用（同期）。選んでいるXの履歴の owner と文字列で完全に同じXのIDのときだけ、
+ *     id が完全に同じ保存済みの投稿の数を新しくする。rows: [{ id, impressions, likes, reposts, replies }]。
+ *     0以上の整数だけを使い、ない数では上書きしない。投稿は増やさない。数が変わった投稿の件数を返す。
  * 保存先: localStorage「xswipe_history_v1」（この端末だけ）。アカウントごとに別の履歴にして混ぜない。
  * 取り込みは自分で選んだときだけ: Xアーカイブの tweets.js（account.js）、JSON、テキスト、貼り付け。
  *   決まった項目だけを読み（eval なし）、表示はすべて textContent。接続キーは扱わない。
+ * Xの履歴の投稿は、Xで確かめた反応の数を1件ずつ入力・修正できる（空欄は不明、0は0件）。
  * Yで採用した投稿（app.js の state.posted）は「採用記録を使う」を押したときだけ、別の履歴として取り込む。
  * クラウド取得は <html data-cloud="1"> のときだけ。料金の確認を押した1回につき最大50件（自動では取得しない）。
+ *   「最新50件の数値を更新」は、続きの取得位置を変えずに最新の50件で反応の数を新しくする（新しい投稿は追加）。
+ * 履歴を削除したら window.YWriter.forget(owner)、保存データをすべて消したら window.YWriter.reset() を呼ぶ（あれば）。
  */
 (() => {
   if (window.YHistory) return;
@@ -26,6 +32,7 @@
   const MAX_ITEMS = 200000;
   const MAX_PASTE = 300000;
   const MAX_RESPONSE = 5000000;
+  const MAX_COUNT = 1e12; // 反応の数の上限
   const PAGE = 20;
   const TIMEOUT = 30000;
   const MIN_DATE = Date.UTC(2006, 2, 21);
@@ -39,14 +46,15 @@
   const METRICS = ['impressions', 'likes', 'reposts', 'replies'];
   const SKIPS = { reply: '返信', repost: 'リポスト', quote: '引用', other: '別のアカウントの投稿', invalid: '本文のない項目' };
   const ACCEPT = '.js,.json,.txt,application/json,text/javascript,application/javascript,text/plain';
-  const FREE = new Set(['cancel', 'filter', 'more']);
+  const FREE = new Set(['cancel', 'filter', 'more', 'metric-edit', 'metric-cancel']);
   const SVG = 'http://www.w3.org/2000/svg';
   const METRIC_VIEW = [
     ['replies', '返信', 'M20 11a8 8 0 0 1-8 8H5l1.5-3.5A8 8 0 1 1 20 11Z'],
     ['reposts', 'リポスト', 'M17 2.5 20.5 6 17 9.5M3.5 11V9.5A3.5 3.5 0 0 1 7 6h13.5M7 21.5 3.5 18 7 14.5M20.5 13v1.5a3.5 3.5 0 0 1-3.5 3.5H3.5'],
     ['likes', 'いいね', 'M12 20s-7.5-4.4-9-9.2C2 7.6 4 5 6.9 5c2.1 0 3.6 1.2 5.1 3 1.5-1.8 3-3 5.1-3C20 5 22 7.6 21 10.8 19.5 15.6 12 20 12 20Z'],
-    ['impressions', '表示', 'M4 20h16M7 16.5V12M12 16.5V6M17 16.5V9'],
+    ['impressions', '閲覧', 'M4 20h16M7 16.5V12M12 16.5V6M17 16.5V9'],
   ];
+  const METRIC_TEXT = Object.fromEntries(METRIC_VIEW.map(([name, text]) => [name, text]));
   const compact = new Intl.NumberFormat('ja-JP', { notation: 'compact', maximumFractionDigits: 1 });
 
   class HistoryError extends Error {}
@@ -118,7 +126,7 @@
     for (const value of values) {
       const number = typeof value === 'number' ? value
         : typeof value === 'string' && /^\d[\d,]*$/.test(value.trim()) ? Number(value.trim().replace(/,/g, '')) : NaN;
-      if (Number.isFinite(number) && number >= 0) return Math.min(Math.round(number), 1e12);
+      if (Number.isFinite(number) && number >= 0) return Math.min(Math.round(number), MAX_COUNT);
     }
     return null;
   }
@@ -251,7 +259,8 @@
   }
 
   // 同じID、または同じ本文で日時が食い違わないものを1件にまとめる。数は大きい方（新しい方）を残す。
-  function merge(existing, incoming) {
+  // fresh: Xから今取得した数なので、小さくなっていてもそのまま使う（ない数では上書きしない）。
+  function merge(existing, incoming, fresh = false) {
     const posts = existing.map(post => ({ ...post }));
     const byId = new Map();
     const byText = new Map();
@@ -286,7 +295,7 @@
         changed = true;
       }
       for (const name of METRICS) {
-        const value = post[name] === null ? hit[name] : Math.max(post[name], hit[name] ?? 0);
+        const value = post[name] === null ? hit[name] : fresh ? post[name] : Math.max(post[name], hit[name] ?? 0);
         if (value !== hit[name]) {
           hit[name] = value;
           changed = true;
@@ -405,7 +414,7 @@
 
   // ---- 画面 ----
 
-  const ui = { open: false, groups: {}, owner: undefined, paste: '', filter: 'all', query: '', shown: PAGE, confirm: '', status: null, undo: null, focus: null };
+  const ui = { open: false, groups: {}, owner: undefined, paste: '', filter: 'all', query: '', shown: PAGE, confirm: '', status: null, undo: null, focus: null, edit: null };
   let busy = '';
   let panel = null;
   let summaryNode = null;
@@ -541,7 +550,11 @@
         h('p', { class: 'yh-note', text: '押したときだけ、連携したアカウントの投稿を最大50件ずつ取得し、この端末に保存します。X APIの利用料金がかかる場合があります。' }),
         ui.confirm === 'cloud'
           ? confirmBox('X APIの利用料金がかかる場合があります。最大50件を取得しますか？', button('料金を確認して取得', 'publish', 'cloud-go'), true)
-          : h('div', { class: 'yh-actions' }, button(next ? '続きの50件を取得' : '最新の50件を取得', 'edit', 'cloud-ask')),
+          : ui.confirm === 'refresh'
+            ? confirmBox('X APIの利用料金がかかる場合があります。最新の50件を取得して、反応の数を新しくしますか？新しい投稿は追加します。'
+              + (next ? '「続きの50件を取得」の位置は変わりません。' : ''), button('料金を確認して更新', 'publish', 'refresh-go'), true)
+            : h('div', { class: 'yh-actions' }, button(next ? '続きの50件を取得' : '最新の50件を取得', 'edit', 'cloud-ask'),
+              profile?.kind === 'x' && profile.posts.length > 0 && button('最新50件の数値を更新', 'edit', 'refresh-ask')),
         status('cloud')),
     ];
   }
@@ -564,8 +577,10 @@
       resultsNode)];
   }
 
-  function item(post) {
+  // Xの履歴の投稿には「数値を入力」を付ける（Yの採用記録にはXの数がないので付けない）。開いている投稿は操作の代わりに入力欄を出す。
+  function item(post, profile) {
     const textId = 'yh-text-' + ++textIds;
+    const x = profile.kind === 'x';
     return h('li', { class: 'yh-item' + (post.excluded ? ' is-off' : '') },
       h('p', { class: 'yh-text', id: textId, text: post.text }),
       h('p', { class: 'yh-meta' },
@@ -573,9 +588,38 @@
         post.createdAt ? h('time', { datetime: post.createdAt, text: dateLabel(post.createdAt) }) : h('span', { text: '日時不明' }),
         ...METRIC_VIEW.filter(([name]) => post[name] !== null).map(([name, text, d]) =>
           h('span', { class: 'yh-metric' }, icon(d), h('span', { class: 'visually-hidden', text }), compact.format(post[name])))),
-      h('div', { class: 'yh-actions' },
+      x && ui.edit?.key === profile.key && ui.edit.id === post.id ? metricsForm(post, textId) : h('div', { class: 'yh-actions' },
+        x && button(METRICS.some(name => post[name] !== null) ? '数値を編集' : '数値を入力', 'edit', 'metric-edit', post.id, textId),
         button(post.excluded ? '戻す' : '除外', 'edit', 'toggle', post.id, textId),
         button('削除', 'edit yh-danger', 'remove', post.id, textId)));
+  }
+
+  // Xで確かめた反応の数の入力欄（同時に開くのは1件）。空欄は不明（null）、0は0件として保存する。
+  function metricsForm(post, textId) {
+    const edit = ui.edit;
+    // 開いている間に保存済みの数が変わったら（取得・ほかのタブ）、まだ触っていない欄だけ新しい数に合わせる。
+    for (const name of METRICS) {
+      const saved = post[name] === null ? '' : String(post[name]);
+      if (edit.values[name] === edit.from[name]) edit.values[name] = saved;
+      edit.from[name] = saved;
+    }
+    const note = status('metric');
+    note.id = 'yh-metric-status';
+    return h('div', { class: 'yh-edit', role: 'group', 'aria-label': 'Xで確かめた反応の数' },
+      h('div', { class: 'yh-edit-grid' }, ...METRICS.map((name, index) => h('label', { class: 'yh-field' },
+        h('span', { text: METRIC_TEXT[name] }),
+        h('input', {
+          type: 'text', class: 'yh-input', inputmode: 'numeric', 'data-yh': 'metric', 'data-id': name, value: edit.values[name],
+          placeholder: '不明', maxlength: '20', autocomplete: 'off', enterkeyhint: index < METRICS.length - 1 ? 'next' : 'done',
+          'aria-invalid': edit.bad === name && 'true', 'aria-describedby': edit.bad === name && note.id,
+        })))),
+      h('p', { class: 'yh-note', text: 'Xでこの投稿を開いて確かめた数を入れます。わからない数は空欄のまま、0件なら0にします。' + (cloud()
+        ? '同じIDの投稿を含むファイルの取り込み直しや「最新50件の数値を更新」でも更新できます。'
+        : '同じIDの投稿を含むファイルを取り込み直しても更新できます。') }),
+      note,
+      h('div', { class: 'yh-actions' },
+        button('保存する', 'publish', 'metric-save', post.id, textId),
+        button('やめる', 'edit', 'metric-cancel', post.id, textId)));
   }
 
   // 削除した投稿は、その場所に「元に戻す」を残す（次の削除や別の操作まで）。
@@ -592,7 +636,7 @@
       shown.length
         ? h('ul', { class: 'yh-list' }, ...shown.map(post => (post === undo?.post
           ? h('li', { class: 'yh-item yh-removed' }, h('p', { text: 'この投稿を削除しました' }), button('元に戻す', 'yh-link', 'undo', post.id))
-          : item(post))))
+          : item(post, profile))))
         : h('p', { class: 'yh-empty', text: query || ui.filter !== 'all' ? '該当する投稿はありません' : '投稿はありません' }),
       view.length > shown.length && button(`さらに表示（残り${view.length - shown.length}件）`, 'edit yh-more', 'more'),
     ].filter(Boolean));
@@ -681,7 +725,8 @@
       + (dropped ? `保存できる上限を超えたため、古い${dropped}件は保存していません。` : '');
   }
 
-  function mergeInto(name, items, cursor) {
+  // cursor が undefined なら続きの位置はそのまま。fresh: Xから今取得した数で上書きする（「最新50件の数値を更新」）。
+  function mergeInto(name, items, cursor, fresh = false) {
     const key = name.toLowerCase();
     const skipped = {};
     const incoming = [];
@@ -692,7 +737,7 @@
     }
     const before = data.profiles.get(key);
     if (!before && data.profiles.size >= MAX_PROFILES) throw new HistoryError(`保存できる履歴は${MAX_PROFILES}件までです。使わない履歴を削除してください`);
-    const { posts, added, updated, same } = merge(before?.posts || [], incoming);
+    const { posts, added, updated, same } = merge(before?.posts || [], incoming, fresh);
     const switched = data.selected !== key;
     const profile = {
       key, kind: 'x', owner: before?.owner || name, updatedAt: new Date().toISOString(),
@@ -703,7 +748,11 @@
     const dropped = Math.max(0, posts.length - MAX_POSTS) + fit(profile);
     Object.assign(ui, { undo: null, filter: 'all', query: '', shown: PAGE });
     persist();
-    return report(label(profile), { added, updated, same, skipped, dropped }) + (switched ? `学習に使う履歴を${label(profile)}にしました。` : '');
+    const text = fresh
+      ? `${label(profile)}の最新の投稿を確かめ、${updated ? `${updated}件の数値を更新しました。` : '数値に変化はありませんでした。'}`
+        + (added ? `新しい投稿${added}件を追加しました。` : '') + (dropped ? `保存できる上限を超えたため、古い${dropped}件は保存していません。` : '')
+      : report(label(profile), { added, updated, same, skipped, dropped });
+    return text + (switched ? `学習に使う履歴を${label(profile)}にしました。` : '');
   }
 
   // 取り込み先: ファイルに書かれたアカウント名 > 入力欄。食い違えば混ぜずに止める。
@@ -800,10 +849,11 @@
   }
 
   // 料金の確認を押したときだけ呼ぶ。保存先は返ってきたアカウントの履歴（選んでいる履歴と違えば、そちらに分ける）。
-  function fetchCloud() {
+  // latest: 続きの位置を使わずに最新の50件を取得し、今の数で更新する（続きの位置はそのまま残す）。
+  function fetchCloud(latest = false) {
     if (!cloud()) return;
     const selected = current();
-    const cursor = selected?.kind === 'x' ? selected.cursor : null;
+    const cursor = !latest && selected?.kind === 'x' ? selected.cursor : null;
     run('cloud', async () => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), TIMEOUT);
@@ -831,10 +881,11 @@
       if (!response.ok) throw new HistoryError(httpError(response.status, body));
       const name = handle(obj(body).owner);
       if (!name || !Array.isArray(body.posts)) throw new HistoryError('取得結果を読み取れませんでした');
+      if (latest) return mergeInto(name, body.posts.slice(0, 50), undefined, true);
       const next = cursorOf(body.cursor);
       return mergeInto(name, body.posts.slice(0, 50), next)
         + (next ? '続きは「続きの50件を取得」で取得できます。' : 'これ以上古い投稿はありません。');
-    }, '取得中…');
+    }, latest ? '更新中…' : '取得中…');
   }
 
   function selectProfile(key) {
@@ -854,8 +905,10 @@
     run('profile', () => {
       data.profiles.delete(profile.key);
       data.selected = '';
-      Object.assign(ui, { undo: null, filter: 'all', query: '', shown: PAGE, owner: undefined });
+      Object.assign(ui, { undo: null, edit: null, filter: 'all', query: '', shown: PAGE, owner: undefined });
       persist();
+      // 保存できてから、この履歴に結び付いた好み（writer.js）も消してもらう。失敗しても削除は取り消さない。
+      try { window.YWriter?.forget?.(profile.owner); } catch (error) { console.error(error); }
       return `${label(profile)}の履歴を削除しました`;
     });
   }
@@ -864,7 +917,9 @@
     run('profile', () => {
       try { localStorage.removeItem(STORE); } catch { throw new HistoryError('この端末の保存データを削除できませんでした'); }
       ({ data, locked } = load());
+      ui.edit = null;
       emit();
+      try { window.YWriter?.reset?.(); } catch (error) { console.error(error); }
       return '空の状態から始めます';
     });
   }
@@ -906,6 +961,104 @@
     });
   }
 
+  // ---- 反応の数（Xで確かめた数の手入力と、cloud.js からの更新） ----
+
+  // 入力欄を開く。from は開いたときの保存済みの数（文字）で、保存するときに触った欄だけを見分けるのに使う。
+  function editMetrics(id) {
+    const profile = current();
+    const post = profile?.kind === 'x' ? profile.posts.find(item => item.id === id) : null;
+    if (!post) return;
+    const from = Object.fromEntries(METRICS.map(name => [name, post[name] === null ? '' : String(post[name])]));
+    if (ui.status?.place === 'metric') ui.status = null;
+    Object.assign(ui, { edit: { key: profile.key, id, from, values: { ...from }, bad: '' }, focus: { yh: 'metric', id: METRICS[0] } });
+    render();
+  }
+
+  function cancelMetrics() {
+    if (!ui.edit) return;
+    if (ui.status?.place === 'metric') ui.status = null;
+    Object.assign(ui, { focus: { yh: 'metric-edit', id: ui.edit.id }, edit: null });
+    render();
+  }
+
+  // 全角の数字は半角にし、桁区切りの「,」と空白は除いて読む。
+  const digits = value => String(value ?? '').replace(/[０-９]/g, digit => String.fromCharCode(digit.charCodeAt(0) - 0xfee0))
+    .replace(/[\s,，]/g, '');
+
+  // 保存する時点の履歴と投稿を探し直し、触った欄だけを書く（取得やほかのタブで入れ替わった古いデータには書かない）。
+  function saveMetrics() {
+    const edit = ui.edit;
+    if (!edit) return;
+    run('metric', () => {
+      const profile = data.profiles.get(edit.key);
+      const post = profile?.kind === 'x' ? profile.posts.find(item => item.id === edit.id) : null;
+      if (!post) throw new HistoryError('この投稿が見つかりませんでした');
+      const next = {};
+      for (const name of METRICS) {
+        if (edit.values[name] === edit.from[name]) continue;
+        const text = digits(edit.values[name]);
+        const value = text ? Number(text) : null;
+        if (text && !(/^\d+$/.test(text) && value <= MAX_COUNT)) {
+          edit.bad = name;
+          ui.focus = { yh: 'metric', id: name };
+          throw new HistoryError(/^\d+$/.test(text) ? `「${METRIC_TEXT[name]}」の数が大きすぎます`
+            : `「${METRIC_TEXT[name]}」は0以上の整数で入力してください（わからないときは空欄）`);
+        }
+        if (value !== post[name]) next[name] = value;
+      }
+      edit.bad = '';
+      const changed = Object.keys(next).length > 0;
+      if (changed) {
+        Object.assign(post, next);
+        persist();
+      }
+      ui.edit = null;
+      ui.focus = { yh: 'metric-edit', id: post.id };
+      return changed ? '反応の数を保存しました' : '変更はありませんでした';
+    });
+  }
+
+  // cloud.js から呼ぶ（同期）。選んでいるXの履歴の owner が ownerId（数字だけのXのIDの文字列）と完全に同じときだけ、
+  // id が完全に同じ保存済みの投稿の数を新しくする。0以上の整数だけを使い、ない数では上書きしない。投稿は増やさない。
+  // 数が変わった投稿の件数を返す。変わったときだけ保存して "yhistorychange" を送り、画面を描き直す。
+  function applyMetrics(ownerId, rows) {
+    let count = 0;
+    try {
+      const profile = current();
+      if (locked || profile?.kind !== 'x' || typeof ownerId !== 'string' || !USER_ID.test(ownerId) || profile.owner !== ownerId
+        || !Array.isArray(rows)) return 0;
+      const byId = new Map(profile.posts.map(post => [post.id, post]));
+      const updates = new Map();
+      for (const row of rows.slice(0, MAX_ITEMS)) {
+        const fields = obj(row);
+        const post = typeof fields.id === 'string' ? byId.get(fields.id) : undefined;
+        if (!post) continue;
+        const counts = updates.get(post) || {};
+        for (const name of METRICS) {
+          const value = fields[name];
+          if (Number.isSafeInteger(value) && value >= 0 && value <= MAX_COUNT) counts[name] = value;
+        }
+        updates.set(post, counts);
+      }
+      // 読み終えてから書く（途中で止まっても半端に変わらないように）。
+      for (const [post, counts] of updates) {
+        const names = Object.keys(counts).filter(name => post[name] !== counts[name]);
+        for (const name of names) post[name] = counts[name];
+        if (names.length) count++;
+      }
+      if (!count) return 0;
+      profile.updatedAt = new Date().toISOString();
+      persist();
+      if (!busy) ui.status = { place: 'profile', text: `Xの最新の数値で${count}件の投稿を更新しました` };
+    } catch (error) {
+      count = 0;
+      if (!(error instanceof HistoryError)) console.error(error);
+      else if (!busy) ui.status = { place: 'profile', text: error.message, error: true };
+    }
+    try { render(); } catch (error) { console.error(error); }
+    return count;
+  }
+
   function onClick(event) {
     const node = event.target.closest('button[data-yh]');
     if (!node || node.disabled || !event.currentTarget.contains(node)) return;
@@ -914,11 +1067,15 @@
     else if (yh === 'paste') importPaste();
     else if (yh === 'local') importLocal();
     else if (yh === 'cloud-go') fetchCloud();
+    else if (yh === 'refresh-go') fetchCloud(true);
     else if (yh === 'delete-go') removeProfile();
     else if (yh === 'reset-go') reset();
     else if (yh === 'toggle') toggle(id);
     else if (yh === 'remove') removePost(id);
     else if (yh === 'undo') undoRemove();
+    else if (yh === 'metric-edit') editMetrics(id);
+    else if (yh === 'metric-save') saveMetrics();
+    else if (yh === 'metric-cancel') cancelMetrics();
     else if (yh.endsWith('-ask')) {
       Object.assign(ui, { confirm: yh.slice(0, -4), status: null, focus: { yh: 'cancel' } });
       render();
@@ -951,10 +1108,25 @@
     const node = event.target;
     if (node.dataset.yh === 'owner') ui.owner = node.value;
     else if (node.dataset.yh === 'paste-text') ui.paste = node.value;
+    else if (node.dataset.yh === 'metric' && ui.edit && METRICS.includes(node.dataset.id)) ui.edit.values[node.dataset.id] = node.value;
     else if (node.dataset.yh === 'search') {
       Object.assign(ui, { query: node.value.slice(0, 200), shown: PAGE });
       fillResults();
     }
+  }
+
+  // 数の入力欄: Enter で次の欄へ（最後の欄なら保存）、Esc でやめる。日本語入力の変換中は何もしない。
+  function onKeydown(event) {
+    const node = event.target;
+    if (node.dataset?.yh !== 'metric' || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter') {
+      const next = METRICS[METRICS.indexOf(node.dataset.id) + 1];
+      const field = next && panel?.querySelector(`[data-yh="metric"][data-id="${next}"]`);
+      if (field) field.focus();
+      else saveMetrics();
+    } else if (event.key === 'Escape') cancelMetrics();
+    else return;
+    event.preventDefault();
   }
 
   // ---- 学習タブへの取り付け ----
@@ -976,6 +1148,7 @@
       node.addEventListener('click', onClick);
       node.addEventListener('change', onChange);
       node.addEventListener('input', onInput);
+      node.addEventListener('keydown', onKeydown);
       panel = node;
       learn.after(node);
       render();
@@ -1017,7 +1190,7 @@
   });
 
   window.YHistory = Object.freeze({
-    list, owner, mount, open,
+    list, owner, mount, open, applyMetrics,
     test: Object.freeze({ parseSource, normalize, merge, splitPlain, isoDate }),
   });
 

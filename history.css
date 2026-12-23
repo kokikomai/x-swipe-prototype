@@ -96,9 +96,9 @@
 
 /* 投稿の一覧: 絞り込み → 本文・日時と反応の数 → 除外/削除 */
 .yh-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.yh-chips button, .yh-item .edit { position: relative; min-height: 36px; padding: 0 14px; border-radius: 999px; font-size: 13px; }
+.yh-chips button, .yh-item .edit, .yh-item .publish { position: relative; min-height: 36px; padding: 0 14px; border-radius: 999px; font-size: 13px; }
 .yh-chips button { border: 1px solid var(--outline); background-color: transparent; font-size: 14px; }
-.yh-chips button::after, .yh-item .edit::after { content: ""; position: absolute; inset: -4px 0; }
+.yh-chips button::after, .yh-item .edit::after, .yh-item .publish::after { content: ""; position: absolute; inset: -4px 0; }
 .yh-chips button[aria-pressed="true"] { border-color: var(--text); background-color: var(--text); color: var(--bg); font-weight: 700; }
 .yh-list { margin: 0; padding: 0; list-style: none; }
 .yh-item { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -121,7 +121,15 @@
 .yh-more { width: 100%; margin-top: 8px; }
 .yh-empty { padding: 24px 0 8px; color: var(--muted); font-size: 14px; text-align: center; }
 
+/* 反応の数の入力（Xで確かめた数）: 狭い画面は2列、広い画面は4列。空欄は不明のまま */
+.yh-edit { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.yh-edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px 10px; }
+.yh-edit .yh-field { gap: 4px; }
+.yh-edit .yh-input { font-variant-numeric: tabular-nums; }
+.yh-edit .yh-input[aria-invalid="true"] { border-color: var(--error-text); box-shadow: inset 0 0 0 1px var(--error-text); }
+
 @media (forced-colors: active) {
   .yh-chips button[aria-pressed="true"] { border-color: Highlight; background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .yh-paid, .yh-badge { border: 1px solid CanvasText; }
+  .yh-edit .yh-input[aria-invalid="true"] { border-width: 2px; }
 }
