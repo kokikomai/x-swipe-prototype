@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; manifest-src 'self'; style-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=16">
   <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=16">
@@ -14,7 +14,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Y">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#ffffff">
+  <script src="./appearance.js"></script>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./brain-data.js"></script>
   <script defer src="./sample-profile.js"></script>
@@ -26,6 +27,15 @@
 <body>
   <header>
     <h1 class="brand"><svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true" focusable="false"><rect width="512" height="512" rx="112" fill="#000"/><path fill="#fff" fill-rule="evenodd" d="M128 128 H208 L256 208 L304 128 H384 L288 288 V384 H224 V288 Z M156.26 144 H198.94 L237.34 208 L216 243.57 Z"/></svg><span>Y</span></h1>
+    <button type="button" id="theme-toggle" class="theme-toggle" aria-label="表示テーマ：端末の設定（押すとライト）" title="表示テーマ：端末の設定（押すとライト）">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+        <g class="theme-icon" data-theme-icon="system"><circle cx="12" cy="12" r="8.25"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5Z" fill="currentColor" stroke="none"/></g>
+        <g class="theme-icon" data-theme-icon="light"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.25M12 19.25v2.25M5.28 5.28l1.6 1.6M17.12 17.12l1.6 1.6M2.5 12h2.25M19.25 12h2.25M5.28 18.72l1.6-1.6M17.12 6.88l1.6-1.6"/></g>
+        <g class="theme-icon" data-theme-icon="dark"><path d="M20.5 13.4A8.5 8.5 0 1 1 10.6 3.5a6.6 6.6 0 0 0 9.9 9.9Z"/></g>
+      </svg>
+    </button>
+    <span id="theme-status" class="visually-hidden" role="status"></span>
+    <p id="posted-note" class="header-note"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><span>この端末だけの記録です。Xには送信されていません</span></p>
     <div id="category-filter" class="category-filter" role="group" aria-label="候補のカテゴリー" hidden></div>
     <div id="reply-filter" class="category-filter" role="group" aria-label="届いた反応の種類" hidden>
       <button type="button" data-reply-filter="all" aria-pressed="true">すべて</button>
@@ -47,14 +57,14 @@
     <button type="button" data-tab="research">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5M6.5 12l2-2 2 1 3-4"/></svg>リサーチ
     </button>
-    <button type="button" data-tab="posted">
+    <button type="button" data-tab="posted" aria-describedby="posted-note">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 12l3 3 5-6"/></svg>投稿済み
     </button>
     <button type="button" data-tab="learn">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 2.9 7.1L22 12l-7.1 2.9L12 22l-2.9-7.1L2 12l7.1-2.9L12 2Z"/></svg>学習
     </button>
   </nav>
-  <div id="toast" hidden><span role="status" id="notice"></span><button type="button" id="undo">取り消す</button></div>
+  <div id="toast" hidden><span role="status" id="notice"></span><span role="status" id="toast-local" class="toast-local"></span><button type="button" id="undo">取り消す</button></div>
   <dialog id="sheet" aria-labelledby="edit-label">
     <form id="editor">
       <div class="composer-header">
@@ -62,9 +72,9 @@
           <button type="button" id="close-sheet" autofocus>キャンセル</button>
           <label id="edit-label" for="copy" class="composer-visually-hidden">本文を編集</label>
           <button type="submit" value="save">下書き保存</button>
-          <button type="submit" class="composer-publish" value="post"><span>ポストする</span></button>
-          <button type="submit" class="composer-publish" value="reply" hidden><span>返信</span></button>
-          <button type="submit" class="composer-publish" value="quote" hidden><span>ポストする</span></button>
+          <button type="submit" class="composer-publish" value="post" aria-describedby="local-only-note"><span>ポストする</span></button>
+          <button type="submit" class="composer-publish" value="reply" aria-describedby="local-only-note" hidden><span>返信</span></button>
+          <button type="submit" class="composer-publish" value="quote" aria-describedby="local-only-note" hidden><span>ポストする</span></button>
         </div>
         <fieldset id="reply-mode" hidden disabled>
           <legend class="composer-visually-hidden">返し方</legend>
@@ -77,7 +87,7 @@
       <div class="composer-scroll">
         <div class="composer-schedule" id="composer-schedule" hidden>
           <button type="button" id="open-schedule" aria-expanded="false" aria-controls="slot-panel"></button>
-          <button type="button" id="clear-schedule" aria-label="予約を解除">×</button>
+          <button type="button" id="clear-schedule" aria-label="予約を解除"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
         </div>
         <div id="composer-thread" hidden>
           <p class="reply-context" id="composer-recipient">返信先：<span class="composer-handle"></span></p>
@@ -112,6 +122,7 @@
         </section>
         <p id="image-notice" role="status" hidden></p>
       </div>
+      <p class="composer-local" id="local-only-note"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><span>この端末に記録するだけで、Xには送信されません</span></p>
       <div class="composer-toolbar">
         <button type="button" class="composer-tool" id="choose-images" aria-label="写真・画像を選ぶ" aria-describedby="image-count" title="画像をコピーしてあるときは、そのまま貼り付けできます">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -146,15 +157,15 @@
   </dialog>
   <dialog id="lightbox" aria-label="添付画像の拡大表示">
     <div class="lightbox-panel">
-      <button type="button" id="close-lightbox" aria-label="閉じる">×</button>
+      <button type="button" id="close-lightbox" aria-label="閉じる"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <div id="lightbox-image"></div>
       <div class="image-controls">
         <div id="lightbox-pages" class="image-controls" hidden>
-          <button type="button" data-step="-1" aria-label="前の画像">←</button>
+          <button type="button" data-step="-1" aria-label="前の画像"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg></button>
           <span aria-live="polite"></span>
-          <button type="button" data-step="1" aria-label="次の画像">→</button>
+          <button type="button" data-step="1" aria-label="次の画像"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button>
         </div>
-        <a id="lightbox-save" download>保存</a>
+        <a id="lightbox-save" download><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/></svg>保存</a>
       </div>
     </div>
   </dialog>
