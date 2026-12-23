@@ -1,6 +1,6 @@
 'use strict';
 /*
- * v18 下書きの自動保存・ゴミ箱（30日）・バックアップ
+ * v18.1 下書きの自動保存・ゴミ箱（30日）・バックアップ・自動バックアップ
  *
  * 組み込み: index.html で style.css のあとに vault.css、app.js のあとに
  *   <script defer src="./vault.js"></script> を置くだけ（app.js の変更は不要）。
@@ -8,7 +8,12 @@
  *   編集画面とボツの流れに相乗りする。包んだ関数は元の処理をそのまま呼ぶ。
  * 保存先: localStorage「xswipe_vault_v1」に文字、IndexedDB「xswipe_vault_v1」に画像。
  *   app.js の cleanMedia は xswipe_media_v1 しか消さないので、下書きとゴミ箱の画像は残る。
- * 守ること: xswipe_ai（AIの接続キー）には触れない。読めない形式の保存データは上書きしない。
+ *   自動バックアップは専用の IndexedDB「xswipe_vault_snapshots_v1」に最大3件。オンオフは localStorage
+ *   「xswipe_vault_auto_v1」（端末だけの設定。初めはオフで、バックアップには含めず、読み込みでも変えない）。
+ * バックアップ（format xswipe-backup / version 1）: v18.1 で extensions（保存したリサーチ・学習した書き方・
+ *   文章のモデル・表示テーマ）を足した。v18 は extensions を無視して読め、extensions のない v18 のファイルを
+ *   読み込んだときはこれらを今のまま残す。null の項目は「元の端末では空」なので消す。
+ * 守ること: xswipe_ai（AIの接続キー）には触れない（読まない・書き出さない・変えない）。読めない形式の保存データは上書きしない。
  */
 (() => {
   const STORE = 'xswipe_vault_v1';
@@ -18,6 +23,10 @@
   const DAY = 86400000;
   const KEEP = KEEP_DAYS * DAY;
   const MAX_FILE = 60 * 1024 * 1024;
+  const AUTO = 'xswipe_vault_auto_v1';          // 'on' / 'off'（一度も使っていなければ無し＝オフ）
+  const SNAP_DB = 'xswipe_vault_snapshots_v1';  // meta: 一覧、data: 中身（バックアップのJSON）
+  const SNAP_MAX = 3;
+  const SNAP_CHECK = 30 * 60000;                // 開いている間に確かめる間隔（作るのは1日1回まで）
   const replyKinds = ['reply', 'quote'];
   const peek = read => { try { return read(); } catch { return undefined; } };
   const safely = run => { try { run(); } catch (error) { console.error(error); } };
@@ -43,6 +52,11 @@
   const postedIds = () => new Set((state?.posted || []).map(entry => entry?.post?.id));
   const handleOf = post => post.handle ? '@' + post.handle.replace(/^@+/, '') + 'へ' : '';
   const preview = text => [...text.trim()].slice(0, 240).join('') || '（本文なし）';
+  const clip = (text, size) => [...text].slice(0, size).join('');
+  const oneLine = text => text.replace(/\s+/g, ' ').trim();
+  const dateTime = new Intl.DateTimeFormat('ja-JP', {
+    month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
   function ago(at) {
     const minutes = Math.floor((Date.now() - at) / 60000);
     if (minutes < 1) return 'たった今';
@@ -250,6 +264,141 @@
     return { version: 1, drafts: pick(value.drafts, cleanDraft), trash: pick(value.trash, cleanTrash) };
   }
 
+  // ---------- v18.1 で足した設定（保存したリサーチ・学習した書き方・文章のモデル・表示テーマ） ----------
+  // planner.js / coach.js / appearance.js が読む項目だけを型を確かめて通し、知らない項目は捨てる（接続キーを運ばないため）。
+  // strict: バックアップの読み込み（おかしな値があれば全体を断る）。そうでなければ書き出し用（おかしな所だけ捨てる）。
+  const checker = (strict, where) => ok => Boolean(ok) || (strict ? fail(where) : false);
+  const presetIds = ['self', 'hook', 'shorten', 'concrete', 'angle', 'natural'];
+  const modelId = /^[a-zA-Z0-9._-]{1,100}$/;
+  // 接続キーらしい文字（sk-… / AIza… / 長いランダムな部分）はモデル名として扱わない。
+  const keyLike = text => /^(?:sk-|AIza)/.test(text) || text.split(/[._-]/).some(part => part.length >= 24);
+  const themeLabels = { light: 'ライト', dark: 'ダーク' };
+
+  function cleanSaved(value, strict) {
+    const ok = checker(strict, '保存したリサーチ');
+    if (!ok(isObject(value) && (!strict || value.version === 1) && Array.isArray(value.items))) return null;
+    const text = (item, max = 1000) => item == null ? ''
+      : ok((typeof item === 'string' || Number.isFinite(item)) && String(item).length <= max) ? String(item) : '';
+    const items = value.items.flatMap(record => {
+      const item = record?.item;
+      if (!ok(isObject(record) && isObject(item))) return [];
+      const out = {
+        id: text(item.id, 300), summaryJa: text(item.summaryJa, 20000), category: text(item.category),
+        period: text(item.period), handle: text(item.handle), impressions: 0, url: text(item.url, 2000),
+        fetchedAt: text(item.fetchedAt), sourceName: text(item.sourceName),
+      };
+      if (!ok(out.id.trim() && out.summaryJa.trim())) return [];
+      if (out.url && !ok(researchURL(out.url))) out.url = '';
+      const views = item.impressions;
+      if (views != null && ok(Number.isSafeInteger(views) && views >= 0)) out.impressions = views;
+      const meta = {};
+      if (item.meta != null && ok(isObject(item.meta))) {
+        const { postedAt, followers } = item.meta;
+        if (postedAt != null && ok(typeof postedAt === 'string' && postedAt.length <= 40 && Number.isFinite(Date.parse(postedAt)))) {
+          meta.postedAt = postedAt;
+        }
+        if (followers != null && ok(Number.isSafeInteger(followers) && followers >= 1)) meta.followers = followers;
+      }
+      if (Object.keys(meta).length) out.meta = meta;
+      const savedAt = record.savedAt ?? 0;
+      return [{
+        ...(typeof record.key === 'string' && record.key.length <= 2200 ? { key: record.key } : {}),
+        savedAt: ok(Number.isFinite(savedAt) && savedAt >= 0) ? savedAt : 0, item: out,
+      }];
+    });
+    const kept = ok(items.length <= 500) ? items : items.slice(0, 500);
+    return kept.length ? { version: 1, items: kept } : null;
+  }
+
+  function cleanStyle(value, strict) {
+    const ok = checker(strict, '学習した書き方');
+    if (!ok(isObject(value) && (!strict || value.version === 1))) return null;
+    const flag = item => item == null || typeof item === 'boolean';
+    const list = (items, max, valid) => {
+      const kept = items == null ? [] : ok(Array.isArray(items)) ? items.filter(item => ok(valid(item))) : [];
+      return ok(kept.length <= max) ? kept : kept.slice(0, max);
+    };
+    const prefs = list(value.prefs, 12, pref => isObject(pref) && typeof pref.text === 'string' && oneLine(pref.text)
+      && ((typeof pref.id === 'string' && pref.id) || !strict) && flag(pref.on) && flag(pref.edited)
+      && (pref.learned == null || typeof pref.learned === 'string'));
+    const accepted = {};
+    if (value.accepted != null && ok(isObject(value.accepted))) {
+      for (const id of presetIds) {
+        const total = value.accepted[id];
+        if (total != null && ok(Number.isSafeInteger(total) && total >= 0) && total > 0) accepted[id] = Math.min(total, 9999);
+      }
+    }
+    ok(flag(value.enabled));
+    return {
+      version: 1,
+      enabled: value.enabled === true,
+      prefs: prefs.map(pref => ({
+        id: typeof pref.id === 'string' && pref.id ? clip(pref.id, 80) : 'pref-' + uid(),
+        text: clip(oneLine(pref.text), 60),
+        on: pref.on !== false,
+        ...(pref.learned ? { learned: clip(pref.learned, 40) } : {}),
+        ...(pref.edited === true ? { edited: true } : {}),
+      })),
+      dismissed: list(value.dismissed, 50, item => typeof item === 'string' && item.length <= 100),
+      accepted,
+    };
+  }
+
+  // 文章のモデルだけ（xswipe_ai_text_v1）。画像のモデルと接続キーは xswipe_ai にあり、ここでは扱わない。
+  function cleanTextModels(value, strict) {
+    const ok = checker(strict, '文章のモデル');
+    if (!ok(isObject(value) && (!strict || value.version === 1) && isObject(value.models))) return null;
+    const models = {};
+    for (const provider of ['openai', 'gemini']) {
+      const raw = value.models[provider];
+      const model = typeof raw === 'string' ? raw.trim().replace(/^models\//, '') : '';
+      if (raw != null && ok(modelId.test(model)) && !keyLike(model)) models[provider] = model;
+    }
+    return Object.keys(models).length ? { version: 1, models } : null;
+  }
+
+  // 表示テーマ: 'light' / 'dark'。null は「端末の設定」（appearance.js と同じくキーを消す）。
+  function cleanTheme(value, strict) {
+    if (Object.hasOwn(themeLabels, value)) return value;
+    return value === 'system' || !strict ? null : fail('表示テーマ');
+  }
+
+  // 項目名 → 保存先。読み込み・元に戻す処理はこの表の保存先だけを書き換える。
+  const extras = {
+    savedResearch: { storage: 'xswipe_research_saved_v1', label: '保存したリサーチ', clean: cleanSaved,
+      text: value => '保存したリサーチ' + (value ? value.items.length : 0) + '件' },
+    style: { storage: 'xswipe_style_v1', label: '学習した書き方', clean: cleanStyle,
+      text: value => '学習した書き方' + (value ? value.prefs.length + '件（AIに使う：' + (value.enabled ? 'オン' : 'オフ') + '）' : 'なし') },
+    textModels: { storage: 'xswipe_ai_text_v1', label: '文章のモデル', clean: cleanTextModels,
+      text: value => '文章のモデル' + (value ? '：' + Object.values(value.models).join('、') : 'は標準') },
+    theme: { storage: 'xswipe_theme', label: '表示テーマ', clean: cleanTheme, raw: true,
+      text: value => '表示テーマ：' + (themeLabels[value] || '端末の設定') },
+  };
+
+  // 含まれない項目（undefined）は今のまま残し、null は消す。extensions がない v18 のファイルは null を返す。
+  function parseExtras(value) {
+    if (value == null) return null;
+    need(isObject(value), '追加の設定');
+    const out = {};
+    for (const [name, { clean }] of Object.entries(extras)) {
+      if (value[name] !== undefined) out[name] = value[name] === null ? null : clean(value[name], true);
+    }
+    return out;
+  }
+
+  function readExtras() {
+    const out = {};
+    for (const [name, { storage, clean, raw }] of Object.entries(extras)) {
+      let value = null;
+      try {
+        const text = localStorage.getItem(storage);
+        value = raw ? text : JSON.parse(text);
+      } catch { /* 読めないものは各機能と同じく空として扱う */ }
+      out[name] = clean(value, false);
+    }
+    return out;
+  }
+
   function parseBackup(input) {
     need(isObject(input) && input.format === FORMAT && input.version === 1, 'ファイル');
     const data = cleanState(input.state);
@@ -269,11 +418,13 @@
       need(!seen.has(image.id) || seen.get(image.id) === image.dataUrl, '画像');
       seen.set(image.id, image.dataUrl);
     }
+    const extensions = parseExtras(input.extensions);
     return {
-      state: data, research, vault,
+      state: data, research, vault, extensions,
       stats: {
         candidates: data.candidates.length, replies: data.replies?.length ?? 0, posted: data.posted.length,
         images: seen.size, drafts: vault.drafts.length, trash: vault.trash.length, research: research ? research.items.length : null,
+        settings: extensions && Object.keys(extensions).map(name => extras[name].text(extensions[name])),
       },
     };
   }
@@ -737,7 +888,7 @@
   let panelOpen = false;
   let pendingImport = null;
   let busy = false;
-  let backupStatus = { text: '', error: false };
+  let backupStatus = { text: '', error: false, place: 'file' };  // place: 'file'（バックアップ）/ 'auto'（自動バックアップ）
   let frame = 0;
 
   function refreshSoon() {
@@ -749,8 +900,8 @@
     });
   }
 
-  function setStatus(text, error = false) {
-    backupStatus = { text, error };
+  function setStatus(text, error = false, place = backupStatus.place) {
+    backupStatus = { text, error, place };
     refreshSoon();
   }
 
@@ -787,6 +938,7 @@
       listSection('ゴミ箱', trash, 'ボツにした投稿は' + KEEP_DAYS + '日間ここに残り、元に戻せます',
         entry => trashItem(entry, withDraft.has(entry.post.id))),
       backupSection(),
+      autoSection(),
     );
     if (!active) return;
     const match = focusKey[0] && [...panel.querySelectorAll('[data-vault]')]
@@ -803,8 +955,8 @@
 
   const itemMeta = (label, meta) => h('p', { class: 'vault-meta' },
     h('span', { class: 'vault-kind', text: label }), ...meta.filter(Boolean).map(text => h('span', { text })));
-  const actionButton = (className, action, id, text) =>
-    h('button', { type: 'button', class: className, 'data-vault': action, 'data-id': id, text, disabled: busy });
+  const actionButton = (className, action, id, text, label) =>
+    h('button', { type: 'button', class: className, 'data-vault': action, 'data-id': id, text, disabled: busy, 'aria-label': label });
 
   function draftItem(draft) {
     const id = draft.post.id;
@@ -836,26 +988,71 @@
   function describe(stats) {
     return ['候補' + stats.candidates + '件', '返信・引用' + stats.replies + '件', '投稿済み' + stats.posted + '件',
       '画像' + stats.images + '枚', '下書き' + stats.drafts + '件', 'ゴミ箱' + stats.trash + '件',
-      stats.research === null ? 'リサーチは最初のデータ' : 'リサーチ' + stats.research + '件'].join('・');
+      stats.research === null ? 'リサーチは最初のデータ' : 'リサーチ' + stats.research + '件', ...(stats.settings || [])].join('・');
   }
 
-  function backupSection() {
-    const confirmBox = pendingImport && h('div', { class: 'vault-confirm', role: 'group', 'aria-label': '読み込みの確認' },
+  // ファイルからでも自動バックアップからでも、同じ確認（置き換える／やめる）を通して applyBackup で読み込む。
+  function confirmBox() {
+    const kept = Object.keys(extras).filter(name => pendingImport.extensions?.[name] === undefined);
+    return h('div', { class: 'vault-confirm', role: 'group', 'aria-label': '読み込みの確認' },
       h('p', { text: '「' + pendingImport.name + '」の内容で、この端末のデータを置き換えますか？' }),
       h('p', { class: 'vault-note', text: describe(pendingImport.stats) }),
-      h('p', { class: 'vault-note', text: '今のデータは消えます（AIの接続キーはそのまま残ります）。心配なときは先に「書き出す」で保存してください' }),
+      kept.length ? h('p', { class: 'vault-note', text: kept.map(name => extras[name].label).join('・')
+        + 'はこのバックアップに含まれないため、今のまま残します' }) : null,
+      h('p', { class: 'vault-note', text: '今のデータは消えます（AIの接続キーと自動バックアップはそのまま残ります）。心配なときは先に「書き出す」で保存してください' }),
       h('div', { class: 'vault-actions' },
         actionButton('reject', 'confirm', undefined, '置き換える'),
         actionButton('edit vault-safe', 'cancel', undefined, 'やめる')));
+  }
+
+  const statusLine = place => h('p', { class: 'vault-status' + (backupStatus.error ? ' is-error' : ''), role: 'status',
+    text: backupStatus.place === place ? backupStatus.text : '' });
+
+  function backupSection() {
     return h('section', { class: 'vault-section' },
       h('h3', {}, 'バックアップ'),
-      h('p', { class: 'vault-note', text: '投稿・画像・ルール・学習・リサーチ・下書き・ゴミ箱を1つのファイルに書き出し、別の端末などで読み込めます。AIの接続キーは含みません' }),
+      h('p', { class: 'vault-note', text: '投稿・画像・ルール・学習・リサーチ・下書き・ゴミ箱と、保存したリサーチ・学習した書き方・文章のモデル・表示テーマを1つのファイルに書き出し、別の端末などで読み込めます。AIの接続キーは含みません' }),
       h('div', { class: 'vault-actions' },
         actionButton('publish', 'export', undefined, '書き出す'),
         actionButton('edit', 'pick', undefined, '読み込む'),
         h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'data-vault': 'file', 'aria-label': 'バックアップファイル' })),
-      confirmBox,
-      h('p', { class: 'vault-status' + (backupStatus.error ? ' is-error' : ''), role: 'status', text: backupStatus.text }));
+      pendingImport && pendingImport.place !== 'auto' ? confirmBox() : null,
+      statusLine('file'));
+  }
+
+  function autoSection() {
+    const on = autoOn();
+    return h('section', { class: 'vault-section' },
+      h('div', { class: 'vault-head' },
+        h('h3', {}, '自動バックアップ', h('small', { text: snapList.length + '件（最大' + SNAP_MAX + '件）' })),
+        h('label', { class: 'brain-switch' },
+          h('input', { type: 'checkbox', role: 'switch', checked: on, disabled: busy, 'data-vault': 'auto',
+            'aria-label': '自動バックアップ', 'aria-describedby': 'vault-auto-note' }),
+          h('span', { 'aria-hidden': 'true' }))),
+      h('p', { class: 'vault-note', id: 'vault-auto-note', text: 'オンにすると、この端末の中に最大' + SNAP_MAX
+        + '件まで自動で残します。オンにしたときに1件、その後はアプリを開いている間に1日1回まで、変更があるときだけ作り、古いものから入れ替えます' }),
+      h('p', { class: 'vault-note', text: 'ブラウザのデータを消すと一緒に消え、ほかの端末には移せません。機種変更などには「書き出す」を使ってください。画像が多いと容量を使います。AIの接続キーは含みません' }),
+      autoError ? h('p', { class: 'vault-status is-error', text: autoError }) : null,
+      snapList.length ? h('ul', { class: 'vault-list' }, ...snapList.map(snapItem))
+        : on ? h('p', { class: 'vault-note', text: 'まだありません' }) : null,
+      pendingImport?.place === 'auto' ? confirmBox() : null,
+      statusLine('auto'));
+  }
+
+  const whole = value => Number.isSafeInteger(value) ? value : 0;
+  const sizeText = bytes => !(bytes > 0) ? ''
+    : '約' + (bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(bytes / 1024)) + 'KB');
+
+  function snapItem(meta, index) {
+    const when = dateTime.format(meta.at);
+    const stats = isObject(meta.stats) ? meta.stats : {};
+    return h('li', { class: 'vault-item' },
+      itemMeta(['最新', '1つ前', '2つ前'][index] || '以前', [when, ago(meta.at), sizeText(meta.bytes)]),
+      h('p', { class: 'vault-note', text: ['候補' + whole(stats.candidates) + '件', '投稿済み' + whole(stats.posted) + '件',
+        '画像' + whole(stats.images) + '枚', '下書き' + whole(stats.drafts) + '件'].join('・') }),
+      h('div', { class: 'vault-actions' },
+        actionButton('publish', 'snap-restore', meta.id, 'この時点に戻す', 'この時点に戻す（' + when + '）'),
+        actionButton('edit', 'snap-delete', meta.id, '削除', '削除（' + when + 'の自動バックアップ）')));
   }
 
   function onPanelClick(event) {
@@ -868,6 +1065,8 @@
     else if (action === 'export') exportBackup();
     else if (action === 'pick') button.parentElement.querySelector('input[type="file"]').click();
     else if (action === 'confirm') applyBackup();
+    else if (action === 'snap-restore') pickSnapshot(id);
+    else if (action === 'snap-delete') removeSnapshot(id);
     else if (action === 'cancel') {
       pendingImport = null;
       setStatus('読み込みをやめました。データは変更していません');
@@ -876,6 +1075,10 @@
 
   function onPanelChange(event) {
     const input = event.target;
+    if (input.dataset?.vault === 'auto') {
+      toggleAuto(input.checked);
+      return;
+    }
     if (input.dataset?.vault !== 'file') return;
     const [file] = input.files || [];
     input.value = '';
@@ -940,7 +1143,10 @@
       if (raw !== null) research = normalizeResearchImport(JSON.parse(raw));
     } catch { research = null; }
     return {
-      backup: { format: FORMAT, version: 1, exportedAt: new Date().toISOString(), state: data, research, vault: { drafts, trash } },
+      backup: {
+        format: FORMAT, version: 1, exportedAt: new Date().toISOString(), state: data, research, vault: { drafts, trash },
+        extensions: readExtras(),
+      },
       missing, count: included.size,
     };
   }
@@ -966,7 +1172,7 @@
   async function exportBackup() {
     if (busy) return;
     busy = true;
-    setStatus('書き出しの準備をしています…');
+    setStatus('書き出しの準備をしています…', false, 'file');
     try {
       const { backup, missing, count } = await buildBackup();
       let note = '';
@@ -987,13 +1193,13 @@
   async function readBackupFile(file) {
     pendingImport = null;
     if (file.size > MAX_FILE) {
-      setStatus('ファイルが大きすぎます（60MBまで）。データは変更していません', true);
+      setStatus('ファイルが大きすぎます（60MBまで）。データは変更していません', true, 'file');
       return;
     }
-    setStatus('ファイルを確認しています…');
+    setStatus('ファイルを確認しています…', false, 'file');
     try {
       const parsed = parseBackup(JSON.parse(await file.text()));
-      pendingImport = { ...parsed, name: [...file.name].slice(0, 60).join('') };
+      pendingImport = { ...parsed, name: clip(file.name, 60), place: 'file' };
       setStatus('');
       requestAnimationFrame(() => main.querySelector('#vault .vault-safe')?.focus({ preventScroll: true }));
     } catch (error) {
@@ -1002,7 +1208,8 @@
     }
   }
 
-  // 下書き・リサーチを書いたあと最後に投稿データを保存し、どこかで失敗したら全部元に戻す。
+  // 下書き・リサーチ・v18.1 の設定を書いたあと最後に投稿データを保存し、どこかで失敗したら全部元に戻す。
+  // 書き換えるのは extras の表にある保存先だけ（xswipe_ai と自動バックアップには触れない）。
   async function applyBackup() {
     const incoming = pendingImport;
     if (!incoming || busy) return;
@@ -1010,17 +1217,22 @@
       setStatus('ほかの処理が終わってから、もう一度お試しください', true);
       return;
     }
+    const settings = Object.entries(incoming.extensions || {});  // v18 のファイルでは空（設定は今のまま）
+    const names = [researchStorage, STORE, ...settings.map(([name]) => extras[name].storage)];
     const before = {};
     try {
-      for (const name of [key, researchStorage, STORE]) before[name] = localStorage.getItem(name);
+      for (const name of [key, ...names]) before[name] = localStorage.getItem(name);
     } catch {
       setStatus('この端末の保存データを確認できないため、中止しました', true);
       return;
     }
     readVault();
+    // 新しい版の形式（version 2 以降）で保存された設定も上書きしない。
+    const newer = settings.find(([name]) => !extras[name].raw
+      && peek(() => JSON.parse(before[extras[name].storage]).version > 1) === true);
     const unreadable = before[key] !== null && !peek(() => isV2(JSON.parse(before[key]))) ? '投稿データ'
       : before[researchStorage] !== null && !peek(() => normalizeResearchImport(JSON.parse(before[researchStorage]))) ? 'リサーチデータ'
-        : locked ? '下書き・ゴミ箱' : '';
+        : locked ? '下書き・ゴミ箱' : newer ? extras[newer[0]].label : '';
     if (unreadable) {
       pendingImport = null;
       setStatus('この端末の' + unreadable + 'がこの版では読めない形式のため、上書きせずに中止しました', true);
@@ -1030,6 +1242,7 @@
     savingPost = true;
     pendingImport = null;
     setStatus('読み込んでいます…');
+    await snapJob?.catch(() => {});  // 自動バックアップを作っている途中なら、終わってから書き換える
     const previous = state;
     let done = false;
     try {
@@ -1039,16 +1252,22 @@
       if (!await storeImages(images) && !inline) throw new Error('images');
       if (incoming.research) localStorage.setItem(researchStorage, JSON.stringify(incoming.research));
       else localStorage.removeItem(researchStorage);
+      for (const [name, value] of settings) {
+        const { storage, raw } = extras[name];
+        if (value === null) localStorage.removeItem(storage);
+        else localStorage.setItem(storage, raw ? value : JSON.stringify(value));
+      }
       state = incoming.state;
       done = await save();
       if (!done) throw new Error('state');
     } catch {
       state = previous;
-      for (const name of [researchStorage, STORE]) {
-        try {
-          localStorage.removeItem(name);
-          if (before[name] !== null) localStorage.setItem(name, before[name]);
-        } catch { /* 戻せる範囲で戻す */ }
+      // 先に書いたものを全部消して空きを作ってから、元の値を書き戻す。
+      for (const name of names) {
+        try { localStorage.removeItem(name); } catch { /* 戻せる範囲で戻す */ }
+      }
+      for (const name of names) {
+        try { if (before[name] !== null) localStorage.setItem(name, before[name]); } catch { /* 戻せる範囲で戻す */ }
       }
       readVault();
       setStatus('読み込めませんでした（容量不足など）。データは元のままです', true);
@@ -1064,6 +1283,194 @@
     try { sessionStorage.setItem(NOTICE, 'imported'); } catch { /* 通知なしで続ける */ }
     await Promise.race([peek(() => serverQueue), new Promise(resolve => setTimeout(resolve, 4000))]);
     location.reload();
+  }
+
+  // ---------- 自動バックアップ（この端末の中だけ） ----------
+  // オンのときだけ、専用の IndexedDB にバックアップと同じ内容を最大3件残す。オンにしたときに1件、
+  // あとは開いている間に1日1回まで、保存データが前回と違うときだけ作る。消すのは「削除」と、4件目を作ったときの一番古いものだけ。
+  let snapList = [];  // 一覧（新しい順）{ id, at, signature, stats, bytes }
+  let snapDB = null;
+  let snapJob = null;
+  let snapReady = false;
+  let autoTimer = 0;
+  let autoError = '';
+  const autoOn = () => peek(() => localStorage.getItem(AUTO)) === 'on';
+  const timeOf = item => Number.isFinite(item?.at) ? item.at : 0;
+  const exclusive = work => navigator.locks?.request ? navigator.locks.request(SNAP_DB, work) : work();  // 複数のタブで二重に作らない
+  const snapProblem = error => (error instanceof Invalid ? 'この端末の' + error.message + 'がこの版の形式と合わないため'
+    : '容量不足などで') + '、自動バックアップを作れませんでした';
+
+  function openSnaps() {
+    snapDB ??= new Promise((resolve, reject) => {
+      const request = indexedDB.open(SNAP_DB, 1);
+      request.onupgradeneeded = () => {
+        for (const name of ['meta', 'data']) request.result.createObjectStore(name, { keyPath: 'id' });
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => { db.close(); snapDB = null; };
+        resolve(db);
+      };
+      request.onerror = request.onblocked = () => reject(request.error);
+    });
+    return snapDB.catch(error => { snapDB = null; throw error; });
+  }
+
+  function snapTx(mode, run) {
+    return openSnaps().then(db => new Promise((resolve, reject) => {
+      const transaction = db.transaction(['meta', 'data'], mode);
+      let request;
+      transaction.oncomplete = () => resolve(request?.result);
+      transaction.onabort = () => reject(transaction.error || new Error('abort'));
+      request = run(transaction.objectStore('meta'), transaction.objectStore('data'));
+    }));
+  }
+
+  async function loadSnaps() {
+    const list = await snapTx('readonly', meta => meta.getAll());
+    snapList = (Array.isArray(list) ? list : []).filter(item => typeof item?.id === 'string' && timeOf(item))
+      .sort((a, b) => timeOf(b) - timeOf(a));
+    refreshSoon();
+    return snapList;
+  }
+
+  // バックアップに入る保存データ（画像はIDで参照される）から作る目印。最新の自動バックアップと同じなら作らない。
+  function fingerprint() {
+    let hash = 2166136261;
+    let size = 0;
+    for (const name of [key, researchStorage, STORE, ...Object.values(extras).map(extra => extra.storage)]) {
+      const value = peek(() => localStorage.getItem(name)) ?? '-';
+      size += value.length;
+      for (let index = 0; index < value.length; index++) hash = Math.imul(hash ^ value.charCodeAt(index), 16777619);
+      hash = Math.imul(hash ^ 10, 16777619);
+    }
+    return size.toString(36) + '.' + (hash >>> 0).toString(36);
+  }
+
+  // 結果: 'saved'（作った）/ 'same'（変更なし）/ 'wait'（今日は作成済み・ほかの処理中）。作れないときは例外。
+  function takeSnapshot(force = false) {
+    if (snapJob) return snapJob;
+    if (busy || sheet.open || !autoOn()) return Promise.resolve('wait');
+    snapJob = exclusive(async () => {
+      readVault();
+      if (locked) throw new Invalid('下書き・ゴミ箱');
+      await loadSnaps();
+      const signature = fingerprint();
+      const newest = snapList[0];
+      if (newest?.signature === signature) return 'same';
+      if (!force && newest && new Date(newest.at).toDateString() === new Date().toDateString()) return 'wait';
+      const { backup } = await buildBackup();
+      const { stats } = parseBackup(backup);  // 戻せない内容なら残さない
+      const text = JSON.stringify(backup);
+      const record = { id: uid(), at: Date.now(), signature, stats, bytes: text.length };
+      // 新しいものを書いてから古いものを消す（容量不足で失敗しても、それまでの分は残る）。
+      await snapTx('readwrite', (meta, data) => {
+        meta.put(record);
+        data.put({ id: record.id, text });
+        const all = meta.getAll();
+        all.onsuccess = () => {
+          for (const old of all.result.sort((a, b) => timeOf(b) - timeOf(a)).slice(SNAP_MAX)) {
+            if (typeof old?.id !== 'string') continue;
+            meta.delete(old.id);
+            data.delete(old.id);
+          }
+        };
+      });
+      autoError = '';
+      await loadSnaps();
+      return 'saved';
+    }).finally(() => { snapJob = null; });
+    return snapJob;
+  }
+
+  function autoCheck() {
+    if (!snapReady || autoError || !autoOn() || document.visibilityState === 'hidden') return;
+    takeSnapshot().catch(error => {
+      console.error(error);
+      autoError = snapProblem(error) + '。次に開いたときにまた試します';
+      refreshSoon();
+    });
+  }
+
+  function scheduleAuto() {
+    clearInterval(autoTimer);
+    autoTimer = autoOn() ? setInterval(autoCheck, SNAP_CHECK) : 0;
+  }
+
+  function initAuto() {
+    snapReady = true;
+    if (peek(() => localStorage.getItem(AUTO)) == null) return;  // 一度もオンにしていなければデータベースも作らない
+    loadSnaps().catch(error => console.error(error));
+    scheduleAuto();
+    setTimeout(autoCheck, 3000);
+  }
+
+  async function toggleAuto(on) {
+    const before = peek(() => localStorage.getItem(AUTO)) ?? null;
+    try {
+      localStorage.setItem(AUTO, on ? 'on' : 'off');
+    } catch {
+      setStatus('この端末のブラウザに設定を保存できませんでした', true, 'auto');
+      return;
+    }
+    autoError = '';
+    scheduleAuto();
+    if (!on) {
+      setStatus('オフにしました。作成済みの自動バックアップは、削除するまで残ります', false, 'auto');
+      return;
+    }
+    setStatus('オンにしました。いまの内容を保存しています…', false, 'auto');
+    try {
+      const result = await takeSnapshot(true);
+      if (!autoOn()) return;
+      setStatus('オンにしました。' + (result === 'saved' ? 'いまの内容を自動バックアップに残しました'
+        : result === 'same' ? 'いまの内容は最新の自動バックアップと同じです' : '最初の1件は、ほかの処理が終わってから作ります'), false, 'auto');
+    } catch (error) {
+      console.error(error);
+      try {
+        if (before === null) localStorage.removeItem(AUTO);
+        else localStorage.setItem(AUTO, 'off');
+      } catch { /* 戻せる範囲で戻す */ }
+      scheduleAuto();
+      setStatus(snapProblem(error) + '。オフのままにしました', true, 'auto');
+    }
+  }
+
+  // 戻すときは中身を読み直して検査し、ファイルの読み込みと同じ確認を出す。
+  async function pickSnapshot(id) {
+    const target = snapList.find(item => item.id === id);
+    if (!target || busy) return;
+    pendingImport = null;
+    setStatus('自動バックアップを確認しています…', false, 'auto');
+    try {
+      const record = await snapTx('readonly', (meta, data) => data.get(id));
+      const parsed = parseBackup(JSON.parse(record?.text));
+      pendingImport = { ...parsed, name: '自動バックアップ（' + dateTime.format(target.at) + '）', place: 'auto', snapshot: id };
+      setStatus('', false, 'auto');
+      requestAnimationFrame(() => main.querySelector('#vault .vault-safe')?.focus());
+    } catch (error) {
+      console.error(error);
+      setStatus('この自動バックアップは読み込めませんでした。データは変更していません', true, 'auto');
+    }
+  }
+
+  async function removeSnapshot(id) {
+    const target = snapList.find(item => item.id === id);
+    if (!target || busy) return;
+    try {
+      await snapTx('readwrite', (meta, data) => {
+        meta.delete(id);
+        data.delete(id);
+      });
+      if (pendingImport?.snapshot === id) pendingImport = null;
+      await loadSnaps();
+      setStatus(dateTime.format(target.at) + 'の自動バックアップを削除しました。いまのデータはそのままです', false, 'auto');
+      requestAnimationFrame(() => main.querySelector('#vault [data-vault="snap-delete"], #vault [data-vault="auto"]')
+        ?.focus({ preventScroll: true }));
+    } catch (error) {
+      console.error(error);
+      setStatus('削除できませんでした。もう一度お試しください', true, 'auto');
+    }
   }
 
   // ---------- app.js への相乗り ----------
@@ -1117,6 +1524,7 @@
   document.addEventListener('close', event => safely(() => onClose(event)), true);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && session) safely(() => persist());
+    else if (document.visibilityState === 'visible') safely(autoCheck);
   });
   window.addEventListener('pagehide', () => { if (session) safely(() => persist()); });
 
@@ -1153,6 +1561,7 @@
       mutate(next => { for (const draft of next.drafts) draft.open = false; });
       if (!sheet.open) openDraft(pending[0], true).catch(error => console.error(error));
     }
+    initAuto();
     if (peek(() => tab) === 'learn') mountPanel();
   }
 
@@ -1161,5 +1570,8 @@
     else if (tries < 1200) setTimeout(waitForApp, 50, tries + 1);
   })(0);
 
-  window.__xswipeVault = Object.freeze({ parseBackup, readVault, buildBackup: async () => (await buildBackup()).backup });
+  window.__xswipeVault = Object.freeze({
+    parseBackup, readVault, buildBackup: async () => (await buildBackup()).backup,
+    snapshots: Object.freeze({ list: () => loadSnaps().then(list => list.slice()), take: () => takeSnapshot(true) }),
+  });
 })();

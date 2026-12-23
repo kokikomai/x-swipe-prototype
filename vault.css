@@ -1,5 +1,6 @@
-/* v18 下書き・ゴミ箱・バックアップ（vault.js）
-   ボタンは app の .publish / .edit / .reject、色は --line / --muted / --blue を使い、背景は透かして受け継ぐ。 */
+/* v18.1 下書き・ゴミ箱・バックアップ・自動バックアップ（vault.js）
+   ボタンは app の .publish / .edit / .reject、スイッチは .brain-switch（中身はネイティブのチェックボックス）、
+   色は --line / --muted / --blue を使い、背景は透かして受け継ぐ（ライト・ダークとも同じ指定で済む）。 */
 .vault { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .vault > summary {
   position: relative;
@@ -87,6 +88,12 @@
 .vault-status { margin-top: 8px; }
 .vault-status:empty { display: none; }
 .vault-status.is-error { color: inherit; font-weight: 700; }
+
+/* 自動バックアップ: 見出しの右にスイッチ（押せる範囲 52×44px）。一覧の各件は日時・内容・操作の順 */
+.vault-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: -6px 2px; }
+.vault-head h3 { flex-wrap: wrap; min-width: 0; }
+.vault-head .brain-switch { margin-inline-end: -6px; }
+.vault-item > .vault-note { margin: 2px 0 8px; }
 
 /* 編集画面の「保存していない編集を復元しました」 */
 .vault-restore {
