@@ -676,8 +676,13 @@
   }
 
   function adoptResearchDraft(post) {
+    // YBlendの案（blend-）は案ごとに独立した下書きにする。同じ話題の古い下書きを引き継ぐと、
+    // 取り消した別の案の本文が開いたり、手直ししていない差分を学習したりするため。
+    if (String(post.id).startsWith('blend-')) return null;
     const { origin } = post;
+    // 通常のリサーチ側でも、YBlendの下書きを自分の下書きとして取り込まない（別の案や別アカウントの混入を防ぐ）。
     const old = readVault().drafts.find(draft => draft.list === 'new' && draft.post.id !== post.id
+      && !String(draft.post.id).startsWith('blend-')
       && draft.post.origin?.type === 'research' && draft.post.origin.id === origin.id
       && draft.post.origin.summaryJa === origin.summaryJa);
     if (!old) return null;

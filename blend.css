@@ -174,6 +174,17 @@ body.yb-open { overflow: hidden; }
 .yb-more > * + * { margin-top: 8px; }
 .yb-more[open] { padding-bottom: 4px; }
 
+/* v26 書き方の好み（YWriter.lines）: 送る文をそのまま見せ、今回の3案だけ外せる */
+.yb-prefs { display: grid; gap: 6px; padding: 10px 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.yb-prefs[hidden] { display: none; }
+.yb-prefs-title { font-size: 14px; font-weight: 700; line-height: 1.4; }
+.yb-pref-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.yb-pref-list li { padding-inline-start: 8px; border-inline-start: 3px solid var(--line-strong); font-size: 14px; line-height: 1.5; }
+.yb-prefs.is-off .yb-pref-list li { color: var(--muted); text-decoration: line-through; }
+.yb-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.yb-check input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent-fill); }
+.yb-check:has(:disabled) { cursor: default; }
+
 /* 作成中・エラー */
 .yb-status.is-error { color: var(--error-text); font-weight: 700; }
 .yb.is-busy .yb-status::before {

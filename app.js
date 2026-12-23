@@ -1473,10 +1473,22 @@ function render() {
   const settings = main.querySelector('#ai-settings');
   if (settings) mountAISettings(settings);
   window.YCoach?.afterRender?.(tab);
-  if (tab === 'learn') window.YHistory?.mount?.();
+  if (tab === 'learn') {
+    window.YHistory?.mount?.();
+    mountWriterPanel();
+  }
   window.YPlanner?.afterRender?.(tab);
   window.YBlend?.afterRender?.(tab);
 }
+
+// v26: 書き方の好み（writer.js の #ywriter）は、学習タブで過去の投稿の欄のあとに出す。履歴が変わったら出し直す。
+// writer.js がない・失敗したときは、欄が出ないだけでほかはそのまま動く。
+function mountWriterPanel() {
+  if (tab !== 'learn') return;
+  try { window.YWriter?.mount?.(); } catch { /* 好みの欄なしで続ける */ }
+}
+window.addEventListener('yhistorychange', () => queueMicrotask(mountWriterPanel));
+document.addEventListener('DOMContentLoaded', mountWriterPanel, { once: true });
 
 // v17: each tab keeps its own scroll position and the horizontal position of its filter chips.
 const tabScroll = new Map();
@@ -2602,6 +2614,10 @@ editor.addEventListener('submit', async event => {
     renderImageEditor();
     cleanMedia();
     return;
+  }
+  // v26: YBlend の案から開いた新しい下書きを「下書き保存」できたときだけ、書き方の好みの学習に渡す（投稿・失敗・キャンセルでは呼ばない）
+  if (newPost && action === 'save') {
+    try { window.YBlend?.draftSaved?.(newPost, after); } catch { /* 学習に渡せなくても保存はそのまま */ }
   }
   sheet.close();
   if (!publish) {

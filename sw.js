@@ -14,7 +14,7 @@
  *   ?v= を変えたり、読み込むファイルを増やしたりしたら ASSETS も合わせる。新しい版は裏で準備され、
  *   開いているページは読み込み直さずにそのまま動き、次に開いたとき（再読み込みを含む）から新しい版になる。
  */
-const VERSION = '2026-12-24.1';
+const VERSION = '2026-12-24.2';
 
 const ASSETS = [
   './',
@@ -31,6 +31,7 @@ const ASSETS = [
   './coach.css',
   './planner.css',
   './history.css',
+  './writer.css',
   './blend.css',
   './gestures.css?v=17',
   './brain-data.js',
@@ -42,6 +43,8 @@ const ASSETS = [
   './vault.js',
   './coach.js',
   './history.js',
+  './signals.js',
+  './writer.js',
   './blend-engine.js',
   './blend.js',
   './offline.js',
