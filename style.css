@@ -679,10 +679,18 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
 .my-rules-check input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent-fill); }
 .my-rules-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .my-rules-chips:empty { display: none; }
-.my-rules-chip { display: inline-flex; align-items: center; max-width: 100%; border-radius: 999px; background: var(--fill); }
+.my-rules-chip { display: inline-flex; align-items: center; max-width: 100%; min-height: 36px; border-radius: 999px; background: var(--fill); }
 .my-rules-chip > span { min-width: 0; padding-left: 14px; overflow-wrap: anywhere; }
 .my-rules button { min-width: 44px; min-height: 44px; padding: 0 16px; border-radius: 999px; }
-.my-rules-chip button { flex: none; padding: 0 14px; background-color: transparent; border-radius: 999px; font-variant-numeric: tabular-nums; }
+/* 36px chip, 44px tap area: the button reaches 4px past the chip; hover shades the whole chip. */
+.my-rules-chip button {
+  flex: none;
+  margin-block: -4px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background-color: transparent;
+  font-variant-numeric: tabular-nums;
+}
 .my-rules-chip > span + button { padding-inline: 12px 14px; }
 .my-rules-chip [data-remove-word], .my-rules-chip [data-remove-slot] { color: var(--muted); }
 .my-rules-form { display: flex; align-items: center; gap: 8px; }
@@ -852,9 +860,9 @@ body.composer-open { overflow: hidden; }
 .composer-heading {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-height: 53px;
-  padding-inline: max(8px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  padding-inline: max(6px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
 }
 .composer-heading button {
   min-width: 44px;
@@ -863,11 +871,15 @@ body.composer-open { overflow: hidden; }
   border-radius: 999px;
   background-color: transparent;
   font-size: 15px;
+  white-space: nowrap;
 }
 #close-sheet { margin-inline-end: auto; }
 .composer-heading button[value="save"] { color: var(--accent-text); font-weight: 700; }
 .composer-heading .composer-publish { padding: 0; }
 .composer-heading .composer-publish:focus-visible { outline-offset: -1px; }
+@media (max-width: 340px) {
+  .composer-heading button { padding-inline: 6px; font-size: 14px; }
+}
 .composer-publish span {
   display: grid;
   place-items: center;
@@ -1199,14 +1211,14 @@ body.composer-open { overflow: hidden; }
 
 /* Hover and press feedback (an overlay, so it works on every fill color) */
 @media (hover: hover) {
-  button:not(:disabled, .composer-publish, .image-remove, .image-preview):hover { background-image: linear-gradient(var(--hover), var(--hover)); }
-  .composer-publish:hover span, .image-remove:hover span, .slots label:hover span { background-image: linear-gradient(var(--hover), var(--hover)); }
+  button:not(:disabled, .composer-publish, .image-remove, .image-preview, .my-rules-chip button):hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+  .composer-publish:hover span, .image-remove:hover span, .slots label:hover span, .my-rules-chip:has(button:hover) { background-image: linear-gradient(var(--hover), var(--hover)); }
   #close-lightbox:hover, #lightbox-pages button:not(:disabled):hover, #lightbox-save:hover { background-color: rgb(255 255 255 / 22%); background-image: none; }
   .research-link:hover, .brain-source-link:hover { text-decoration: underline; }
   :root .row-more:hover { background-color: var(--accent-soft); color: var(--accent-text); }
 }
-button:not(:disabled, .composer-publish, .image-remove, .image-preview):active { background-image: linear-gradient(var(--press), var(--press)); }
-.composer-publish:active span, .image-remove:active span, .slots label:active span { background-image: linear-gradient(var(--press), var(--press)); }
+button:not(:disabled, .composer-publish, .image-remove, .image-preview, .my-rules-chip button):active { background-image: linear-gradient(var(--press), var(--press)); }
+.composer-publish:active span, .image-remove:active span, .slots label:active span, .my-rules-chip:has(button:active) { background-image: linear-gradient(var(--press), var(--press)); }
 #lightbox button:active, #lightbox-save:active { background-color: rgb(255 255 255 / 28%); background-image: none; }
 
 /* Motion */
