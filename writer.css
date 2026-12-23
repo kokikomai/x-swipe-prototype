@@ -1,0 +1,118 @@
+/* v26 次の投稿に生かす（writer.js）
+   色は style.css のトークンだけを使い、ライト・ダークの両方にそのまま追従する。
+   ボタンは app の .publish / .edit。見た目が小さいボタンも、押せる範囲は 44px 以上にする。 */
+.yw { border-top: 1px solid var(--line); overflow-wrap: anywhere; scroll-margin-top: calc(env(safe-area-inset-top) + 60px); }
+.yw [hidden] { display: none !important; }
+.yw summary {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 8px 44px 8px 16px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 700;
+}
+.yw summary::-webkit-details-marker { display: none; }
+.yw summary::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 20px;
+  width: 7px;
+  height: 7px;
+  margin-top: -6px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.yw[open] > summary::after, .yw-group[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
+.yw summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+.yw > summary { min-height: 52px; font-size: 15px; }
+.yw-group { border-top: 1px solid var(--line); }
+.yw-group > summary { min-height: 48px; font-size: 14px; }
+@media (hover: hover) { .yw summary:hover { background-image: linear-gradient(var(--hover), var(--hover)); } }
+.yw summary:active { background-image: linear-gradient(var(--press), var(--press)); }
+
+/* 文字 */
+.yw-count, .yw-lead, .yw-note, .yw-meta, .yw-status, .yw-empty { color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.5; }
+.yw-lead, .yw-note, .yw-status, .yw-empty, .yw-text, .yw-quote, .yw-label { text-wrap: pretty; word-break: auto-phrase; }
+.yw-lead { margin: 0; padding: 0 16px 12px; }
+.yw-statusrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; padding: 0 16px; }
+.yw-section > .yw-statusrow { padding: 0; }
+.yw-statusrow > * { margin: 0 0 12px; }
+.yw-section > .yw-statusrow > * { margin: 0; }
+.yw-status { flex: 1 1 12em; min-width: 0; }
+.yw-status:empty { display: none; }
+.yw-status.is-error { color: var(--error-text); font-weight: 700; }
+.yw-section { display: grid; gap: 10px; min-width: 0; padding: 0 16px 16px; }
+.yw-section > * { min-width: 0; margin: 0; }
+.yw-empty { padding: 4px 0; }
+
+/* 方針・提案の一覧 */
+.yw-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.yw-item { display: grid; gap: 6px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--line); }
+.yw-item:first-child { padding-top: 2px; border-top: 0; }
+.yw-item > * { min-width: 0; margin: 0; }
+.yw-item:focus { outline: none; }
+.yw-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.yw-text, .yw-quote { font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
+.yw-label { font-size: 14px; font-weight: 700; line-height: 1.5; }
+.yw-quote { padding-inline-start: 12px; border-inline-start: 3px solid var(--outline); }
+.yw-item.is-muted .yw-text { color: var(--muted); }
+.yw-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.yw-warn { color: var(--warn-text); font-weight: 700; }
+.yw-win { color: var(--text); font-weight: 700; }
+.yw-badge { padding: 0 10px; border-radius: 999px; background: var(--fill); color: var(--text); font-size: 12px; font-weight: 700; line-height: 24px; }
+
+/* 元の投稿（根拠・例） */
+.yw-evidence { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.yw-evidence li { display: grid; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.yw-evidence li > * { margin: 0; }
+.yw-post {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+/* ボタン・切り替え・入力欄（文字は 16px のまま。iOS で拡大されないように） */
+.yw-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.yw .edit { position: relative; max-width: 100%; min-height: 36px; height: auto; padding: 6px 14px; border-radius: 999px; font-size: 13px; line-height: 1.4; white-space: normal; }
+.yw .edit::after { content: ""; position: absolute; inset: -4px 0; }
+.yw .publish { max-width: 100%; white-space: normal; }
+.yw .yw-danger { color: var(--danger-text); }
+.yw-check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; font-weight: 700; line-height: 1.4; cursor: pointer; }
+.yw-check input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--text); cursor: pointer; }
+.yw-field { display: grid; gap: 6px; font-size: 14px; font-weight: 700; }
+.yw-editor { display: grid; gap: 8px; min-width: 0; }
+.yw-editor > * { min-width: 0; margin: 0; }
+.yw-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 72px;
+  padding: 8px 12px;
+  border: 1px solid var(--field-line);
+  border-radius: 12px;
+  background-color: var(--field);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.5;
+  resize: vertical;
+  scroll-margin-bottom: 85px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.yw-input:disabled { opacity: .6; }
+
+@media (forced-colors: active) {
+  .yw-badge { border: 1px solid CanvasText; }
+  .yw-quote { border-color: CanvasText; }
+}
