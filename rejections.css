@@ -1,0 +1,53 @@
+/* 取り消しの通知と入力欄を一緒に積み、狭い画面でも重ねない。 */
+.yr-dock.yr-open {
+  position: fixed;
+  z-index: 5;
+  inset-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  bottom: var(--yr-bottom, var(--nav-height));
+  max-width: 560px;
+  max-height: var(--yr-height, calc(100dvh - var(--nav-height) - 8px));
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.yr-dock.yr-open #toast { position: static; flex: none; pointer-events: auto; }
+.yr-panel {
+  pointer-events: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 22px 22px 0 0;
+  padding: 4px 16px 12px;
+  box-shadow: var(--toast-shadow);
+}
+.yr-panel::before { content: ""; display: block; width: 36px; height: 4px; border-radius: 4px; margin: 3px auto 0; background: var(--line-strong); }
+.yr-head, .yr-actions { display: flex; align-items: center; gap: 8px; }
+.yr-head { justify-content: space-between; }
+.yr-head strong { font-size: 16px; }
+.yr-context { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 14px; }
+.yr-actions { margin-top: 8px; }
+.yr-panel button, .yr-list button { min-height: 44px; font-weight: 700; border-radius: 999px; padding: 0 12px; background: transparent; }
+.yr-panel .yr-chip { flex: 1; border: 1px solid var(--line-strong); font-size: 14px; padding-inline: 4px; }
+.yr-panel .yr-chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); border-color: currentColor; }
+.yr-panel input { min-width: 0; flex: 1; border-radius: 14px; padding: 9px 12px; min-height: 44px; border: 1px solid var(--line-strong); background: var(--field); }
+.yr-panel .yr-primary { background: var(--text); color: var(--bg); padding-inline: 18px; }
+.yr-chip:disabled, .yr-primary:disabled { opacity: .45; }
+.yr-link { color: var(--accent-text); }
+.yr-remove { color: var(--danger-text); }
+.yr-guide { color: var(--muted); font-size: 13px; line-height: 1.5; margin-top: 6px; }
+#main[data-learn-view]:not([data-learn-view="analysis"]) > #yrejections { display: none; }
+.yr-list { padding: 0 16px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.yr-list summary { cursor: pointer; padding: 14px 0; font-size: 17px; font-weight: 800; }
+.yr-list summary span { margin-left: 10px; font-size: 13px; color: var(--muted); font-weight: 500; }
+.yr-counts { font-size: 13px; font-weight: 600; margin-block: 12px; }
+.yr-item { padding-top: 12px; border-top: 1px solid var(--line); }
+.yr-item strong { display: block; margin-top: 6px; font-size: 14px; }
+.yr-note { white-space: pre-wrap; font-size: 14px; color: var(--muted); }
+.yr-item .yr-actions { margin: 0 0 4px -10px; }
+@media (hover: hover) {
+  .yr-panel .yr-chip:hover, .yr-panel .yr-link:hover, .yr-list button:hover { background: var(--hover); }
+}

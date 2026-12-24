@@ -1,0 +1,23 @@
+.research-preview:empty:not(.xp-loading) { display: none; }
+.research-preview { min-width: 0; margin: 8px 0; }
+.research-preview iframe { display: block; border: 0; width: 100%; background: var(--bg); }
+.xp-loading { min-height: 220px; border-radius: 14px; background: var(--surface); position: relative; }
+.xp-loading::after { content: "元投稿を読み込み中…"; position: absolute; inset: 0; display: grid;
+  place-content: center; color: var(--muted); font-size: 14px; pointer-events: none; }
+.xp-loading iframe { opacity: 0; }
+.xp-retry { display: block; color: var(--accent-text); font-size: 14px; min-height: 40px; padding: 0; }
+#research-originals { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600;
+  min-height: 40px; padding: 0 2px; color: var(--muted); white-space: nowrap; }
+#research-originals::after { content: ""; width: 30px; height: 18px; border-radius: 10px;
+  background: radial-gradient(circle at 9px 50%, #fff 6px, transparent 7px), var(--switch-off); }
+#research-originals[aria-checked="true"]::after {
+  background: radial-gradient(circle at 21px 50%, #fff 6px, transparent 7px), var(--accent); }
+.research-preview:empty.xp-loading { display: block; }
+.research-heading:has(#research-originals) { align-items: center; }
+#research-originals { margin-inline-start: auto; flex: none; }
+.research-preview:has(iframe), .research-preview.xp-loading { margin-inline-start: -48px; border-radius: 12px; overflow: hidden; }
+.research-card .research-preview:has(iframe), .research-card .research-preview.xp-loading { max-width: none; }
+#research-originals { background: transparent; }
+@media (max-width: 365px) {
+  .research-preview:has(iframe), .research-preview.xp-loading { margin-inline-start: -38px; }
+}
