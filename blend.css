@@ -218,3 +218,11 @@ body.yb-open { overflow: hidden; }
   .yb-option[aria-pressed="true"] { border-color: Highlight; }
   .yb-chip { border-color: CanvasText; }
 }
+
+/* 送信前に定型の指示と任意のメモを分けて確認する */
+.yb-reasons { padding-bottom: 8px; }
+.yb-reasons .yb-check { align-items: flex-start; padding: 8px 0; font-weight: 400; line-height: 1.5; }
+.yb-reasons .yb-check input { margin-top: 1px; }
+.yb-reasons .yb-check span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.yb-reasons .yb-check:has(:checked) span { font-weight: 600; }
+.yb-reasons .yb-more .yb-check { border-top: 1px solid var(--line-strong); }

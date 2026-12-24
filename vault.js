@@ -240,11 +240,35 @@
     };
   }
 
+  // 理由は投稿本体と分ける。ゴミ箱と一緒にバックアップ・復元・期限切れにする。
+  // owner が空なら履歴未選択。Xアカウントや Y の採用記録には引き継がない。
+  const validOwner = name => typeof name === 'string' && /^(?:[a-z0-9_]{1,15}|[0-9]{16,19}|y-local|)$/.test(name);
+  function ownerNow() {
+    const name = peek(() => window.YHistory.owner().trim().replace(/^@/, '').toLowerCase());
+    return validOwner(name) ? name : null;
+  }
+
+  function cleanDecision(value) {
+    const where = 'ボツの理由';
+    need(isObject(value) && validOwner(value.owner), where);
+    const token = ident(value.token, where);
+    const kind = oneOf(value.kind, ['', 'timing', 'genre', 'other'], where);
+    const note = str(value.note, where, 140).trim();
+    need(kind === 'other' ? note !== '' : kind !== '' || note === '', where);
+    return { token, owner: value.owner, kind, note };
+  }
+
   function cleanTrash(value, strict) {
     const where = 'ゴミ箱';
     need(isObject(value), where);
     const list = oneOf(value.list, ['candidates', 'replies'], where);
-    return { list, post: (list === 'replies' ? cleanReply : cleanPost)(value.post, where, strict), at: num(value.at, where) };
+    const entry = { list, post: (list === 'replies' ? cleanReply : cleanPost)(value.post, where, strict), at: num(value.at, where) };
+    if (value.decision !== undefined) {
+      // 端末の理由だけが壊れても、ゴミ箱の投稿は捨てない。
+      const decision = strict ? cleanDecision(value.decision) : peek(() => cleanDecision(value.decision));
+      if (decision) entry.decision = decision;
+    }
+    return entry;
   }
 
   // strict: バックアップの読み込み（1つでもおかしければ全体を断る）。
@@ -287,6 +311,7 @@
         period: text(item.period), handle: text(item.handle), impressions: 0, url: text(item.url, 2000),
         fetchedAt: text(item.fetchedAt), sourceName: text(item.sourceName),
       };
+      if (item.originalText) out.originalText = text(item.originalText, 100000);
       if (!ok(out.id.trim() && out.summaryJa.trim())) return [];
       if (out.url && !ok(researchURL(out.url))) out.url = '';
       const views = item.impressions;
@@ -838,9 +863,50 @@
   }
 
   // ---------- ゴミ箱 ----------
-  function addTrash(post, place, at = Date.now()) {
+  const requestedReset = new URL(location.href).searchParams.get('reset') === '1'
+    || peek(() => new URL(performance.getEntriesByType('navigation')[0].name).searchParams.get('reset')) === '1';
+
+  function decisions(value = readVault()) {
+    const owner = ownerNow();
+    const live = liveIds();
+    const now = Date.now();
+    return value.trash.filter(({ decision, post, at }) => decision && decision.owner === owner
+      && !live.has(post.id) && now - at < KEEP);
+  }
+
+  // 同じ案をもう一度ボツにしても、古い編集画面から書き込めないようにする。
+  function updateDecision(row, kind, note) {
+    if (busy || savingPost || !ready) return false;
+    const value = readVault();
+    const entry = decisions(value).find(item => item.post.id === row.id
+      && item.decision.token === row.token && item.decision.owner === row.owner
+      && item.decision.kind === row.kind && item.decision.note === row.note);
+    if (!entry) return false;
+    const next = peek(() => cleanDecision({ ...entry.decision, kind, note }));
+    if (!next) return false;
+    entry.decision = next;
+    if (!writeVault(value)) return false;
+    refreshSoon();
+    return true;
+  }
+
+  function forgetDecisions(owner) {
+    const value = readVault();
+    let changed = false;
+    for (const entry of value.trash) {
+      if (!entry.decision || (owner !== undefined && entry.decision.owner !== owner)) continue;
+      delete entry.decision;
+      changed = true;
+    }
+    if (!changed) return true;
+    if (!writeVault(value)) return false;
+    refreshSoon();
+    return true;
+  }
+
+  function addTrash(post, place, at = Date.now(), decision) {
     remember(post.images);
-    const entry = { list: place, post: snapshot(post), at };
+    const entry = { list: place, post: snapshot(post), at, decision };
     if (!mutate(value => { value.trash = [entry, ...value.trash.filter(item => item.post.id !== post.id)]; })) return false;
     storeImages(post.images);
     return true;
@@ -872,6 +938,7 @@
         return;
       }
       mutate(value => { value.trash = value.trash.filter(item => item.post.id !== id); });
+      window.YRejections?.dismiss?.(id);
       render();
       const lost = (entry.post.images?.length || 0) - images.length;
       showToast((entry.list === 'replies' ? '返信・引用' : '候補') + 'に戻しました'
@@ -880,8 +947,10 @@
         const index = current.findIndex(item => item.id === id);
         if (index < 0) return;
         const [removed] = current.splice(index, 1);
-        if (await save()) addTrash(removed, entry.list, entry.at);
-        else current.splice(index, 0, removed);
+        if (await save()) {
+          if (!addTrash(removed, entry.list, entry.at, entry.decision)) showToast('ゴミ箱に保存できませんでした');
+          else if (entry.decision?.kind) window.dispatchEvent(new Event('yrejectionschange'));
+        } else current.splice(index, 0, removed);
         render();
       });
     } finally {
@@ -921,6 +990,7 @@
     panel.addEventListener('change', onPanelChange);
     fillPanel(panel);
     anchor.after(panel);
+    window.YRejections?.mount?.();
   }
 
   function fillPanel(panel) {
@@ -1016,7 +1086,7 @@
   function backupSection() {
     return h('section', { class: 'vault-section' },
       h('h3', {}, 'バックアップ'),
-      h('p', { class: 'vault-note', text: '投稿・画像・ルール・学習・リサーチ・下書き・ゴミ箱と、保存したリサーチ・学習した書き方・文章のモデル・表示テーマを1つのファイルに書き出し、別の端末などで読み込めます。AIの接続キーは含みません' }),
+      h('p', { class: 'vault-note', text: '投稿・画像・ルール・学習・リサーチ・下書き・ゴミ箱（全アカウントのボツ理由とメモを含む）と、保存したリサーチ・学習した書き方・文章のモデル・表示テーマを1つのファイルに書き出し、別の端末などで読み込めます。AIの接続キーは含みません' }),
       h('div', { class: 'vault-actions' },
         actionButton('publish', 'export', undefined, '書き出す'),
         actionButton('edit', 'pick', undefined, '読み込む'),
@@ -1503,12 +1573,23 @@
   });
 
   wrap('decide', original => async function (row, action, post, index, isReply) {
+    const rejected = post && (action === 'reject' || action === 'dismiss');
+    const owner = rejected ? ownerNow() : null;
     const done = await original.apply(this, arguments);
-    if (done && post && (action === 'reject' || action === 'dismiss')) {
+    if (done && rejected) {
       safely(() => {
-        addTrash(post, isReply ? 'replies' : 'candidates');
         const undo = undoAction;
-        if (typeof undo === 'function') undoAction = async () => { await undo(); pruneTrash(); };
+        if (typeof undo === 'function') undoAction = async () => {
+          await undo();
+          pruneTrash();
+          if (liveIds().has(post.id)) window.YRejections?.dismiss?.(post.id);
+        };
+        const decision = owner === null ? undefined : { owner, token: uid(), kind: '', note: '' };
+        if (!addTrash(post, isReply ? 'replies' : 'candidates', Date.now(), decision)) {
+          document.querySelector('#notice').textContent = 'ボツにしましたが、ゴミ箱に保存できませんでした';
+          return;
+        }
+        if (decision) window.YRejections?.offer?.(post.id, decision.token);
       });
     }
     return done;
@@ -1536,6 +1617,7 @@
   // 起動時: 30日を過ぎたゴミ箱と、保存済みと同じになった下書きを片付け、編集中に閉じた下書きを開き直す。
   function start() {
     openDatabase();
+    if (requestedReset && !forgetDecisions()) showToast('ボツの理由を初期化できませんでした');
     const value = readVault();
     if (!locked) {
       const now = Date.now();
@@ -1576,6 +1658,7 @@
   })(0);
 
   window.__xswipeVault = Object.freeze({
+    rejections: Object.freeze({ decisions, updateDecision, forgetDecisions, ownerNow }),
     parseBackup, readVault, buildBackup: async () => (await buildBackup()).backup,
     snapshots: Object.freeze({ list: () => loadSnaps().then(list => list.slice()), take: () => takeSnapshot(true) }),
   });

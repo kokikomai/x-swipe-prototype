@@ -771,8 +771,9 @@
     if (!ui.panel) return;
     session.active = true;
     session.isReply = Boolean(isReply);
-    session.origin = isReply ? String(post?.body || '') : research ? String(post?.origin?.summaryJa || '') : '';
-    session.originLabel = isReply ? '返信先の投稿' : '元ネタの要約';
+    const source = post?.origin?.type === 'research' ? post.origin : null;
+    session.origin = isReply ? String(post?.body || '') : String(source?.body || source?.summaryJa || '');
+    session.originLabel = isReply ? '返信先の投稿' : source?.body ? '元投稿の原文' : '元ネタの要約';
     session.category = isReply ? '' : String(post?.category || '');
     session.aiNumbers = research && research.notice === '' ? introducedNumbers(post?.text, session.origin) : new Map();
     updateNote();

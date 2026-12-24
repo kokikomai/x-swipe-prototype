@@ -531,7 +531,7 @@
 
   const statusURL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:i\/web|[^/?#]+)\/status(?:es)?\/(\d{6,20})(?:[/?#]|$)/i;
   const keyCache = new WeakMap();
-  const view = { saved: false, unused: false, dedup: false, sort: 'views' };
+  const view = { saved: false, unused: false, dedup: true, sort: 'views' };
   let savedCache = null;
   let analysis = null;
   let ctx = null;
@@ -617,6 +617,7 @@
       impressions: Number.isFinite(impressions) ? Math.max(0, Math.trunc(impressions)) : 0,
       url: safeURL(item.url), fetchedAt: plain(item.fetchedAt) || plain(feed?.updatedAt),
       sourceName: plain(item.sourceName) || plain(feed?.sourceName),
+      ...(item.originalText ? { originalText: plain(item.originalText) } : {}),
       ...researchMeta(item),
     };
   }
@@ -751,12 +752,14 @@
   function matches(item, filters) {
     const query = plain(filters?.keyword).toLowerCase();
     return (!filters?.category || filters.category === item.category) && (!filters?.period || filters.period === item.period)
-      && [item.summaryJa, item.handle, item.category].some(value => String(value || '').toLowerCase().includes(query));
+      && [item.summaryJa, item.originalText, item.handle, item.category].some(value => String(value || '').toLowerCase().includes(query));
   }
 
   function researchItems(items, filters) {
     if (!api || !Array.isArray(items)) return items;
     const feed = api.researchFeed;
+    // A previous "saved only" or "unused only" selection can hide a newly imported feed.
+    if (ctx && ctx.feed !== feed) Object.assign(view, { saved: false, unused: false });
     const info = analyze(feed);
     const saved = loadSaved();
     const used = usedKeys();
@@ -920,7 +923,9 @@
   }
 
   function angleDraft(item, angle) {
-    let draft = ['「' + plain(item.summaryJa) + '」', ...angle.guide].join('\n\n');
+    const summary = plain(item.summaryJa);
+    const intro = summary && summary !== plain(item.originalText) ? ['「' + summary + '」'] : [];
+    let draft = [...intro, ...angle.guide].join('\n\n');
     const rules = api.state.rules;
     const words = rules?.ngWords?.enabled ? rules.ngWords.words.filter(word => typeof word === 'string' && word.trim()) : [];
     // Removing one word can join adjacent text into another blocked word.

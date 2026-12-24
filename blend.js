@@ -5,7 +5,7 @@
  *   照合・指示文・読み取り・点検は window.YBlendEngine（rank / match / prompt / parse / check）が受け持つ。
  *   過去の投稿は window.YHistory（list / owner / open）。"yhistorychange" で作りかけの結果と通信を取り消す。
  * AIに送るのは「3案をつくる」を押したときだけ。中身はネタ・選んだ過去の投稿（最大3件）・メモ・投稿ルール
- *   （と、使うときは書き方の好み）で、readAISettings() と window.YCoach.requestText を使う。接続キーは画面に出さない。
+ *   （と、使うときは書き方の好み・ボツ理由の定型指示と選択した自由メモ）で、readAISettings() と window.YCoach.requestText を使う。接続キーは画面に出さない。
  * キーがなくても、指示文をコピーして返ってきたJSONを貼れば同じ確認画面になる（ひな形では埋めない）。
  * 選んだ1案を編集画面で開くだけで、投稿はしない。表示はすべて textContent。このファイルが保存するデータはない。
  * v26: ネタの並びは window.YSignals.rerank（測れた過去の反応）があれば使い、なければ・失敗したら関連度の順のまま。
@@ -18,14 +18,13 @@
 
   const MAX = 3;
   const SHOWN = 20;
-  const dayFormat = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' });
   const timeFormat = new Intl.DateTimeFormat('ja-JP', {
     timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
   const compact = new Intl.NumberFormat('ja-JP', { notation: 'compact', maximumFractionDigits: 1 });
   const ui = {
     posts: [], ranked: null, reranked: false, item: null, matches: [], picked: [], picking: false, origin: null, results: null,
-    controller: null, owner: '', prefs: [], usePrefs: true, copied: false,
+    controller: null, review: null, owner: '', prefs: [], usePrefs: true, copied: false,
   };
   // YBlend から開いた編集画面で、保存時に比べるための持ち主と開いたときの本文。メモリーだけに置き、編集画面を閉じたら消す。
   let handoff = null;
@@ -127,9 +126,17 @@
   // ---- 照合（YBlendEngine） ----
 
   // 関連度の順（YBlendEngine.rank）を、YSignals.rerank があれば測れた過去の反応も参考に並べ替える。なければ・失敗したらそのまま。
+  const topicKey = value => text(value).normalize('NFKC').replace(/\s+/g, ' ');
+  const topicOf = item => topicKey(text(item?.summaryJa) || item?.originalText);
+  const hasSummary = item => text(item?.summaryJa) && text(item.summaryJa) !== text(item.originalText);
+
   function ranked() {
     if (ui.ranked) return ui.ranked;
-    const items = feedItems();
+    const omitted = new Set(arr(window.YRejections?.items?.())
+      .filter(row => row.kind === 'genre').map(row => topicKey(row.topic)).filter(Boolean));
+    const all = feedItems();
+    const items = all.filter(item => !omitted.has(topicOf(item)));
+    ui.excluded = items.length < all.length;
     const byId = new Map(items.map(item => [item.id, item]));
     let list = [];
     try { list = arr(engine()?.rank(items, ui.posts)).filter(entry => entry?.item); } catch { list = []; }
@@ -213,6 +220,9 @@
     $.prefs.setAttribute('aria-labelledby', 'yb-prefs-title');
     $.prefs.hidden = true;
     $.prefs.append($.prefsTitle, prefsNote, $.prefsList, prefsField);
+    $.reasons = el('div', 'yb-prefs yb-reasons');
+    $.reasons.setAttribute('role', 'group');
+    $.reasons.setAttribute('aria-label', '今回のボツ理由');
     $.sendNote = el('p', 'yb-sub');
     $.send = button('', 'publish', send);
     $.stop = button('中止', 'edit', () => {
@@ -228,6 +238,10 @@
     $.copyButton = button('指示文をコピー', 'edit', copyPrompt);
     $.prompt = Object.assign(el('textarea'), { readOnly: true, rows: 5, hidden: true });
     $.prompt.setAttribute('aria-label', 'コピーする指示文');
+    // クリップボードAPIを使えず手でコピーする場合も、表示後に変わった理由を持ち出さない。
+    $.prompt.addEventListener('copy', event => {
+      if ($.prompt.hidden || !ui.copied || !currentReview(ui.review)) event.preventDefault();
+    });
     $.paste = Object.assign(el('textarea'), { rows: 4, placeholder: '[{"angle": "…", "text": "…", "basis": "…"}]' });
     const pasteField = el('label', 'yb-field', '返ってきた結果（JSON）');
     pasteField.append($.paste);
@@ -238,9 +252,9 @@
       button('貼り付けた結果を確認する', 'edit', () => showResults($.paste.value, ui.item, picked())));
     $.status = el('p', 'yb-status');
     $.status.setAttribute('role', 'status');
-    $.single = button('過去の投稿を使わずに1案つくる', 'yb-link', () => leave(ui.origin?.fallback));
+    $.single = button('過去の投稿を使わずに1案つくる', 'yb-link', singleDraft);
     $.make = el('section', 'yb-section');
-    $.make.append(noteField, $.prefs, $.sendNote, actions, $.keyNote, $.copy, $.status, $.single);
+    $.make.append(noteField, $.prefs, $.reasons, $.sendNote, actions, $.keyNote, $.copy, $.status, $.single);
 
     $.results = el('section', 'yb-section');
     $.scroll = el('div', 'yb-scroll');
@@ -249,6 +263,9 @@
     dialog.append(bar, $.scroll);
     dialog.addEventListener('close', () => {
       stop(null);
+      ui.review = null;
+      $.reasons.replaceChildren();
+      $.prompt.value = '';
       document.body.classList.remove('yb-open');
     });
     dialog.addEventListener('change', event => {
@@ -272,6 +289,7 @@
     $.prompt.hidden = true;
     $.copy.open = !aiSettings();
     say('');
+    ui.review = null;
     if (item) selectItem(item);
     draw();
     document.body.classList.add('yb-open');
@@ -284,6 +302,10 @@
   function selectItem(item) {
     Object.assign(ui, { item, picking: false, results: null, matches: matchesFor(item) });
     ui.picked = ui.matches.slice(0, MAX).map(match => match.post.id);
+    $.paste.value = $.prompt.value = '';
+    ui.copied = false;
+    say('');
+    drawReasons();
     $.more.open = !ui.matches.length;
     $.search.value = '';
     $.prompt.hidden = true;
@@ -303,6 +325,7 @@
     $.trend.hidden = noPosts ? !ui.item : noFeed;
     if (!$.trend.hidden) drawTrend(!noPosts);
     $.guide.hidden = !noPosts && !noFeed;
+    $.sendNote.before($.reasons);
     if (!$.guide.hidden) drawGuide(noPosts);
     $.posts.hidden = $.make.hidden = !ui.item || noPosts || ui.picking;
     if (!$.posts.hidden) drawPosts();
@@ -311,11 +334,22 @@
     sync();
   }
 
+  function singleDraft() {
+    if (!ui.origin || !currentReview(ui.review)) return;
+    const options = selectedReasons();
+    const review = ui.review, owner = ui.owner;
+    const stillCurrent = () => owner === ownerKey() && review.key === reviewData().key;
+    leave(() => ui.origin.fallback(options, stillCurrent));
+  }
+
   function drawGuide(noPosts) {
+    const settings = aiSettings();
     $.guide.replaceChildren(...(noPosts ? [
       el('p', '', '過去の投稿がまだありません。取り込むと、自分の経験や考えとネタの接点から3案を作れます。'),
       button('過去の投稿を取り込む', 'publish', () => leave(() => window.YHistory?.open?.())),
-      ...(ui.origin ? [button('過去の投稿を使わずに1案つくる', 'edit', () => leave(ui.origin?.fallback))] : []),
+      ...(ui.origin && settings ? [$.reasons, el('p', 'yb-sub',
+        (settings.provider === 'gemini' ? 'Gemini' : 'OpenAI') + 'に、この話題と投稿ルール、チェックした理由を送ります。')] : []),
+      ...(ui.origin ? [button('過去の投稿を使わずに1案つくる', 'edit', singleDraft)] : []),
     ] : [
       el('p', '', 'リサーチのデータがありません。リサーチでデータを取り込むと使えます。'),
       button('リサーチを開く', 'edit', () => leave(() => window.switchTab?.('research'))),
@@ -338,6 +372,7 @@
       const entries = ui.item && !list.some(entry => entry.item === ui.item)
         ? [{ item: ui.item, matches: ui.matches }, ...list] : list;
       nodes.push(sourceLine());
+      if (ui.excluded) nodes.push(el('p', 'yb-sub', '「ジャンルが違う」と見送った話題は候補から外しています。リサーチでは引き続き選べます。'));
       if (entries.length) {
         const options = el('div', 'yb-options');
         options.append(...entries.map(trendOption));
@@ -358,7 +393,7 @@
     option.setAttribute('aria-pressed', String(item === ui.item));
     const count = arr(matches).length;
     option.append(el('span', 'yb-meta', [item.category, item.period, count && '関係する投稿 ' + count + '件'].filter(Boolean).join('・')),
-      el('span', 'yb-option-summary', item.summaryJa));
+      el('span', 'yb-option-summary', text(item.summaryJa) || '原文：' + text(item.originalText)));
     if (text(reason)) option.append(el('span', 'yb-reason', text(reason)));
     return option;
   }
@@ -367,8 +402,18 @@
     const card = el('div', 'yb-trend');
     const views = Number(item.impressions) > 0 && typeof window.formatResearchImpressions === 'function'
       ? window.formatResearchImpressions(Number(item.impressions)) + ' 閲覧' : '';
-    card.append(el('p', 'yb-meta', [item.category, item.period, item.handle, views].filter(Boolean).join('・')),
-      el('p', 'yb-summary', item.summaryJa), sourceLine(item));
+    card.append(el('p', 'yb-meta', [item.category, item.period, item.handle, views].filter(Boolean).join('・')));
+    const summary = hasSummary(item) ? text(item.summaryJa) : '', original = text(item.originalText);
+    if (summary) card.append(el('p', 'yb-summary', '要約：' + summary));
+    if (original) {
+      const content = el('p', 'yb-summary', '原文：' + original);
+      if (summary) {
+        const more = el('details', 'yb-more');
+        more.append(el('summary', '', '原文を確認する'), content);
+        card.append(more);
+      } else card.append(content);
+    }
+    card.append(sourceLine(item));
     const url = typeof window.researchURL === 'function' ? window.researchURL(String(item.url || '')) : '';
     if (url) card.append(Object.assign(el('a', 'yb-link', '元の投稿を見る'), { href: url, target: '_blank', rel: 'noopener noreferrer' }));
     return card;
@@ -415,7 +460,8 @@
     const box = Object.assign(el('input'), { type: 'checkbox', value: post.id });
     box.dataset.ybPost = '';
     const body = el('span', 'yb-post-body');
-    const meta = [when(dayFormat, post.createdAt), Number.isFinite(post.likes) ? 'いいね ' + compact.format(post.likes) : '']
+    const date = engine()?.historyDay?.(post.createdAt);
+    const meta = [date && (ui.owner === 'y-local' ? '採用日 ' : '投稿日 ') + date, Number.isFinite(post.likes) ? 'いいね ' + compact.format(post.likes) : '']
       .filter(Boolean).join('・');
     body.append(el('span', 'yb-text', post.text));
     if (meta) body.append(el('span', 'yb-meta', meta));
@@ -440,15 +486,109 @@
     $.prefsUse.checked = ui.usePrefs;
   }
 
+  // 保存された話題は端末内でだけ比較。単語の重なりやカテゴリで別の話題を巻き込まない。
+  function reviewData() {
+    const api = engine();
+    const current = topicOf(ui.item);
+    const rows = [];
+    const notes = new Set();
+    const kinds = new Set();
+    try {
+      for (const row of arr(window.YRejections?.items?.())) {
+        if (!['timing', 'genre', 'other'].includes(row?.kind)) continue;
+        const topic = typeof row.topic === 'string' ? row.topic : '';
+        const note = typeof row.note === 'string' ? row.note : '';
+        const same = current && topicKey(topic) === current;
+        if (row.kind === 'genre' && !same) continue;
+        if (row.kind === 'timing' || row.kind === 'genre') kinds.add(row.kind);
+        // Notes from ordinary candidates have no research ID. The author decides
+        // which of their own notes to reuse, with every free-text box off by default.
+        const memo = api?.cleanMemo?.(note);
+        if (memo) notes.add(memo);
+        if (memo || row.kind !== 'other') rows.push([text(row.id), row.kind, topic, note]);
+      }
+    } catch {
+      rows.length = 0;
+      notes.clear();
+      kinds.clear();
+    }
+    return { key: JSON.stringify([current, rows]), kinds, notes: [...notes] };
+  }
+
+  function drawReasons(data = reviewData()) {
+    const host = $.reasons;
+    const review = ui.review = { key: data.key, choices: [] };
+    host.replaceChildren();
+    const guidance = engine()?.guidance;
+    host.hidden = !guidance || (!data.kinds.size && !data.notes.length);
+    if (host.hidden) return;
+    const title = el('p', 'yb-prefs-title');
+    review.title = title;
+    host.append(title, el('p', 'yb-sub', 'チェックした内容を今回の指示文に加えます。ボツにした話題の照合は端末内で行い、履歴の話題文は追加しません。'));
+    function choice(parent, kind, value) {
+      const box = Object.assign(el('input'), { type: 'checkbox', checked: kind !== 'note', autocomplete: 'off' });
+      const label = el('label', 'yb-check');
+      label.append(box, el('span', '', value));
+      review.choices.push({ box, kind, value });
+      box.addEventListener('change', () => clearPrevious('ボツ理由'));
+      parent.append(label);
+    }
+    for (const kind of data.kinds) choice(host, kind, guidance[kind]);
+    if (data.notes.length) {
+      const details = el('details', 'yb-more');
+      review.summary = el('summary');
+      details.append(review.summary, el('p', 'yb-sub', '選んだメモはAIへの送信・指示文のコピーに含まれます。個人情報がないか確認し、今回だけ共有するものにチェックしてください。'));
+      for (const memo of data.notes) choice(details, 'note', memo);
+      host.append(details);
+    }
+  }
+
+  function selectedReasons() {
+    const options = { localHistory: ui.owner === 'y-local', notes: [] };
+    for (const { box, kind, value } of ui.review?.choices || []) {
+      if (!box.checked) continue;
+      if (kind === 'note') options.notes.push(value);
+      else options[kind] = true;
+    }
+    return options;
+  }
+
+  // 送信・コピーの直前にも再取得する。復元・修正・別の利用者への切り替え後には前の同意を流用しない。
+  function currentReview(review) {
+    if (!$.dialog.open || !review || review !== ui.review) return false;
+    if (ui.owner !== ownerKey()) {
+      $.dialog.close();
+      return false;
+    }
+    const data = reviewData();
+    if (data.key === review.key) return true;
+    drawReasons(data);
+    clearPrevious('ボツ理由');
+    say('ボツ理由が変わりました。最新の内容を確認し、もう一度操作してください。', true);
+    return false;
+  }
+
+  function resetMemoConsent() {
+    for (const { box, kind } of ui.review?.choices || []) {
+      if (kind === 'note') box.checked = false;
+    }
+    sync();
+  }
+
   // 好みを使う・使わないを変えたら、前の設定で作った結果・貼り付け・指示文は使わない。
   function setPrefs(on) {
+    ui.usePrefs = on;
+    drawPrefs();
+    clearPrevious('書き方の好み');
+  }
+
+  function clearPrevious(label) {
     const stale = Boolean(ui.results || $.paste.value.trim() || !$.prompt.hidden || ui.copied);
-    Object.assign(ui, { usePrefs: on, results: null, copied: false });
+    Object.assign(ui, { results: null, copied: false });
     $.paste.value = $.prompt.value = '';
     $.prompt.hidden = true;
-    drawPrefs();
     drawResults();
-    say(stale ? '書き方の好みの設定を変えたので、前の結果は消しました。作り直すか、指示文をコピーし直してください' : '');
+    say(stale ? label + 'の設定を変えたので、前の結果は消しました。作り直すか、指示文をコピーし直してください' : '');
     sync();
   }
 
@@ -478,8 +618,15 @@
     $.send.disabled = $.copyButton.disabled = busy || !count;
     $.send.hidden = $.sendNote.hidden = !settings;
     const prefs = activePrefs().length;
-    $.sendNote.textContent = settings ? (settings.provider === 'gemini' ? 'Gemini' : 'OpenAI') + 'に送るのは、このネタ、'
-      + owner() + 'の投稿から選んだ' + count + '件、メモと投稿ルール' + (prefs ? '、書き方の好み' + prefs + '件' : '')
+    const reasons = selectedReasons();
+    const fixed = Number(!!reasons.timing) + Number(!!reasons.genre);
+    const memos = reasons.notes.length;
+    if (ui.review?.title) ui.review.title.textContent = '今回のボツ理由（' + (fixed + memos) + '件を反映）';
+    if (ui.review?.summary) ui.review.summary.textContent = '自由メモを確認・選択（' + memos + '件を共有）';
+    const source = text(ui.item?.originalText) ? (hasSummary(ui.item) ? '要約と原文' : '原文') : '要約';
+    $.sendNote.textContent = settings ? (settings.provider === 'gemini' ? 'Gemini' : 'OpenAI') + 'に送るのは、このネタの' + source + '、'
+      + owner() + 'の投稿から選んだ' + count + '件（日付があれば含む）、今回のメモと投稿ルール'
+      + (fixed ? '、ボツ理由の定型指示' + fixed + '件' : '') + (memos ? '、ボツ理由の自由メモ' + memos + '件' : '') + (prefs ? '、書き方の好み' + prefs + '件' : '')
       + 'です。ほかの過去の投稿は送りません。' : '';
     $.keyNote.hidden = Boolean(settings);
     $.stop.hidden = !busy;
@@ -505,13 +652,14 @@
 
   function buildPrompt() {
     const used = picked();
-    if (!ui.item || !used.length) return null;
+    if (!ui.item || !used.length || !currentReview(ui.review)) return null;
     try {
-      const prompt = engine()?.prompt(ui.item, used, rules(), $.note.value.trim());
+      const options = selectedReasons();
+      const prompt = engine()?.prompt(ui.item, used, rules(), $.note.value.trim(), options);
       if (typeof prompt?.system === 'string' && typeof prompt.user === 'string') {
         const prefs = activePrefs();
         const user = prefs.length ? prompt.user + '\n\n' + preferenceText(prefs) : prompt.user;
-        return { prompt: { ...prompt, user }, used, item: ui.item };
+        return { prompt: { ...prompt, user }, used, item: ui.item, review: ui.review, memoCount: options.notes.length };
       }
     } catch { /* 下で知らせる */ }
     say('指示文を作れませんでした。選び直してからお試しください', true);
@@ -527,13 +675,14 @@
     ui.controller = controller;
     ui.results = null;
     drawResults();
-    say('AIが3案を作成中です。1分ほどかかることがあります');
-    sync();
+    say('AIが3案を作成中です。1分ほどかかることがあります' + (built.memoCount ? '。自由メモ' + built.memoCount + '件は今回だけ共有します' : ''));
+    resetMemoConsent();
     $.stop.focus();
     try {
       const raw = await window.YCoach.requestText(settings, built.prompt, controller.signal, 90000);
       if (ui.controller !== controller) return;
       ui.controller = null;
+      if (!currentReview(built.review)) return;
       if (!showResults(raw, built.item, built.used)) $.send.focus();
     } catch (error) {
       if (ui.controller !== controller) return;
@@ -547,13 +696,18 @@
   async function copyPrompt() {
     const built = buildPrompt();
     if (!built) return;
+    resetMemoConsent();
+    $.prompt.hidden = true;
+    $.prompt.value = '';
     ui.copied = true;
     const value = built.prompt.system + '\n\n' + built.prompt.user;
     try {
       await navigator.clipboard.writeText(value);
+      if (!currentReview(built.review) || !ui.copied) return;
       $.prompt.hidden = true;
-      say('コピーしました。ChatGPTやGeminiに貼り付けてください');
+      say((built.memoCount ? '自由メモ' + built.memoCount + '件を含めて' : '') + 'コピーしました。ChatGPTやGeminiに貼り付けてください');
     } catch {
+      if (!currentReview(built.review) || !ui.copied) return;
       Object.assign($.prompt, { value, hidden: false });
       $.prompt.focus();
       $.prompt.select();
@@ -573,9 +727,10 @@
       sync();
       return false;
     }
+    const timing = selectedReasons().timing;
     const notes = list.map((idea, index) => {
       let result = null;
-      try { result = api.check(idea.text, item, used, ui.posts, rules()); } catch { /* 点検できなくても案は見せる */ }
+      try { result = api.check(idea.text, item, used, ui.posts, rules(), { timing }); } catch { /* 点検できなくても案は見せる */ }
       const warnings = arr(result?.warnings).map(String);
       if (list.some((other, at) => at !== index && similar(idea.text, other.text))) warnings.unshift('ほかの案とほぼ同じ内容です');
       if (!result) warnings.push('自動の点検ができませんでした。内容を確かめてください');
@@ -661,6 +816,7 @@
 
   function openSettings() {
     leave(() => {
+      window.showLearnView?.('manage'); // 学習タブは目的別に切り替わるので、先に接続設定がある「管理」にする
       window.switchTab?.('learn');
       const details = document.querySelector('#ai-settings');
       if (!details) return;
@@ -684,7 +840,7 @@
       : tab === 'research' ? document.querySelector('#main .research-controls') : null;
     if (!host || host.querySelector('.yb-entry')) return;
     const entry = el('div', 'yb-entry');
-    entry.append(button('過去投稿 × トレンドで3案', 'publish', () => open()), el('p', 'yb-entry-note', entryNote()));
+    entry.append(button(tab === 'research' ? '話題をおまかせで選んで3案' : '過去投稿 × トレンドで3案', 'publish', () => open()), el('p', 'yb-entry-note', entryNote()));
     const anchor = host.querySelector(tab === 'learn' ? '[data-action="generate"]' : '#research-search');
     if (anchor) anchor.before(entry);
     else host.append(entry);
@@ -706,11 +862,14 @@
     const switched = ownerKey() !== ui.owner;
     Object.assign(ui, { posts: posts(), ranked: null, results: null, owner: ownerKey(), prefs: preferences() });
     $.prompt.hidden = true;
+    $.prompt.value = '';
+    ui.copied = false;
     if (switched) {
       Object.assign(ui, { usePrefs: true, copied: false });
       for (const field of [$.note, $.search, $.paste, $.prompt]) field.value = '';
     }
     if (ui.item) {
+      drawReasons();
       ui.matches = matchesFor(ui.item);
       ui.picked = switched ? ui.matches.slice(0, MAX).map(match => match.post.id)
         : ui.posts.filter(post => keep.has(post.id)).slice(0, MAX).map(post => post.id);
@@ -719,6 +878,16 @@
     say(switched ? '過去の投稿の持ち主が変わったため、選んだ投稿・メモ・貼り付けた結果をリセットしました'
       : '過去の投稿が更新されました。使う投稿を確かめてから作り直してください');
     draw();
+  });
+
+  window.addEventListener('yrejectionschange', () => {
+    if (!$.dialog?.open) return;
+    ui.ranked = null;
+    if (ui.picking) drawTrend(true);
+    if (ui.review && ui.review.key !== reviewData().key) {
+      stop(null);
+      currentReview(ui.review);
+    }
   });
 
   // 編集画面を閉じたら（保存・投稿・キャンセルのどれでも）、比べるために持っていた本文を手放す。

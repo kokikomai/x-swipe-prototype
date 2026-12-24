@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; manifest-src 'self'; style-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; manifest-src 'self'; frame-src https://platform.twitter.com; style-src 'self'; connect-src 'self' https://api.openai.com https://generativelanguage.googleapis.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=16">
   <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=16">
   <link rel="icon" href="./favicon.ico?v=16" sizes="any">
@@ -23,10 +23,13 @@
   <link rel="stylesheet" href="./history.css">
   <link rel="stylesheet" href="./writer.css">
   <link rel="stylesheet" href="./blend.css">
+  <link rel="stylesheet" href="./research-preview.css">
+  <link rel="stylesheet" href="./rejections.css">
   <script defer src="./brain-data.js"></script>
   <script defer src="./sample-profile.js"></script>
   <script defer src="./rules.js"></script>
   <script defer src="./rojin-data.js"></script>
+  <script defer src="./research-preview.js"></script>
   <script defer src="./planner.js"></script>
   <script defer src="./app.js"></script>
   <script defer src="./vault.js"></script>
@@ -34,6 +37,7 @@
   <script defer src="./history.js"></script>
   <script defer src="./signals.js"></script>
   <script defer src="./writer.js"></script>
+  <script defer src="./rejections.js"></script>
   <script defer src="./blend-engine.js"></script>
   <script defer src="./blend.js"></script>
   <script defer src="./offline.js"></script>

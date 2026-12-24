@@ -1163,6 +1163,7 @@
     try {
       if (!appState()) return false;
       ui.open = true;
+      window.showLearnView?.('import'); // 学習タブは目的別に切り替わるので、先にこの欄がある「取り込み」にする
       if (typeof window.switchTab === 'function') window.switchTab('learn');
       else document.querySelector('#nav [data-tab="learn"]')?.click();
       const node = mount();

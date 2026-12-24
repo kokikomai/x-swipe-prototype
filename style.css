@@ -571,12 +571,36 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
 
 /* Research */
 .research { overflow-wrap: anywhere; }
-.research-controls, .research-card { padding: 12px 16px; border-bottom: 1px solid var(--line); }
-.research-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.research-heading h2 { margin: 0; font-size: 20px; font-weight: 800; line-height: 1.3; }
-.research-heading button { flex-shrink: 0; }
-#research-updated, #research-count, .research-handle, .research-impressions { color: var(--muted); font-size: 13px; }
-#research-updated { margin-top: 2px; }
+.research-card {
+  position: relative;
+  padding: 6px 16px 4px 64px;
+  border-bottom: 1px solid var(--line);
+}
+.research-avatar {
+  position: absolute;
+  inset: 15px auto auto 14px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 750;
+  font-size: 18px;
+}
+.research-byline { display: flex; gap: 7px; align-items: center; min-height: 44px; }
+.research-author { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.research-label { flex: none; font-size: 12px; color: var(--muted); border: 1px solid var(--outline); border-radius: 5px; padding: 0 4px; }
+.research-byline .research-link { margin: 0 0 0 auto; font-size: 13px; font-weight: 650; flex: none; }
+/* Keep an observable anchor for a lazy preview without an empty box. */
+.research-preview:empty { height: 1px; }
+.research-preview:not(:empty) { margin-block: 8px; max-width: 100%; }
+.research-preview iframe { max-width: 100%; }
+.research-heading { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); }
+#research-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#research-updated { flex: none; }
+#research-count, .research-handle, .research-impressions { color: var(--muted); font-size: 13px; }
 #research-search {
   display: block;
   width: 100%;
@@ -615,7 +639,7 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
   font-weight: 500;
   white-space: nowrap;
 }
-.research-filters button::after { content: ""; position: absolute; inset: -7px -1px; }
+.research-filters button::after { content: ""; position: absolute; inset: 0; }
 .research-filters button[aria-pressed="true"], .brain-filters button[aria-pressed="true"] {
   border-color: var(--text);
   background-color: var(--text);
@@ -634,10 +658,28 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
   font-size: 12px;
   line-height: 1.5;
 }
-.research-impressions { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.research-impressions { order: -1; font-variant-numeric: tabular-nums; }
+.research-meta { min-height: 40px; gap: 6px; }
+.research-meta .research-chip:not(.pl-chip-used) { background: none; padding: 0; }
+.research-meta .research-chip:not(.pl-chip-used)::before { content: "· "; }
+.research-card .research-actions { gap: 4px; }
+.research-card .research-actions button { padding-inline: 10px; font-size: 13px; }
+.research-card .research-actions .research-secondary { border: 0; color: var(--accent-text); }
+.research-card .pl-save { margin-left: auto; }
+.research-card .pl-save:not([aria-pressed="true"]) { background: none; }
+.research-card .pl-angles > summary { color: var(--muted); width: fit-content; }
+.research-card .pl-divider { margin: 0 0 10px; }
 .research-handle { margin-top: 6px; }
 .research-draft-status:empty { margin: 0; }
-.research-summary { margin: 4px 0 6px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
+.research-summary { margin: 0; font-size: 16px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.research-expand { background: none; padding: 0; min-height: 44px; color: var(--accent-text); font-size: 14px; }
+@media (max-width: 365px) {
+  .research-card { padding-inline: 48px 10px; }
+  .research-avatar { left: 8px; width: 32px; height: 32px; }
+  .research-card .research-actions button { padding-inline: 7px; }
+  .research-card .pl-save { min-width: 44px; justify-content: center; }
+  .research-card .pl-save span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .research-link {
   display: inline-flex;
   align-items: center;
@@ -661,13 +703,135 @@ details[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
 }
 .research-import label { display: grid; gap: 6px; min-width: 0; font-weight: 700; }
 .research-import textarea { resize: vertical; font-weight: 400; }
+.research-import .research-one { display: flex; align-items: center; min-height: 44px; font-size: 14px; }
+.research-one input { flex: none; width: 19px; height: 19px; accent-color: var(--accent-fill); }
+.research-one:not(:has(:checked)) + .research-one-tip { display: none; }
+.research-translation { font-size: 14px; overflow-wrap: anywhere; }
+.research-translation summary { cursor: pointer; display: flex; align-items: center; color: var(--accent-text); min-height: 40px; }
+.research-translation p { color: var(--muted); white-space: pre-wrap; }
 #research-import-error { color: var(--danger-text); }
 #research-import-error:empty { display: none; }
+
+/* Search and creation stay within thumb reach; secondary tools expand in place. */
+.research-top { padding: 10px 16px 8px; border-bottom: 1px solid var(--line); }
+.research-search-line { display: flex; align-items: center; gap: 8px; }
+.research-top #research-search { margin: 0; font-size: 16px; min-width: 0; }
+.research-controls { flex: none; }
+.research-controls:empty { display: none; }
+.research-controls .yb-entry { margin: 0; }
+.research-controls .yb-entry > button { background: var(--text); color: var(--bg); font-size: 14px; padding: 0 14px; }
+#research-categories { padding-block: 4px 0; gap: 0; }
+#research-categories button { color: var(--muted); border: 0; background: none; border-radius: 0; }
+#research-categories button[aria-pressed="true"] { color: var(--text); }
+#research-categories button[aria-pressed="true"]::after {
+  inset: auto 12px 0; height: 3px; background: var(--accent); border-radius: 3px;
+}
+.research-options { position: relative; border-top: 1px solid var(--line); }
+#research-open-import { position: absolute; top: 0; right: 0; padding: 0 4px; color: var(--accent-text); border: 0; }
+.research-more { padding: 0; }
+.research-more .pl-insights { padding: 0; }
+.research-more .research-guide-toggle > summary { font-size: 13px; cursor: pointer; color: var(--muted); }
+.research-more > summary {
+  margin-right: 82px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+}
+.research-more > summary::-webkit-details-marker { display: none; }
+.research-more > summary::after {
+  content: "";
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-25%) rotate(45deg);
+}
+.research-more[open] > summary::after { transform: translateY(25%) rotate(225deg); }
+.research-more > summary:focus-visible { outline-offset: 2px; border-radius: 8px; }
+.research-more-state {
+  min-width: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.research-more.is-filtered .research-more-state { color: var(--accent-text); font-weight: 700; white-space: normal; text-align: end; }
+.research-more > summary > span:first-child { flex: none; }
+.research-more[open] { padding-bottom: 8px; }
+.research-more .research-filters { margin-inline: -12px; padding-inline: 12px; }
+.research-more .pl-row-label { display: none; } /* 行の上の見出しと重なるため（読み上げは行の名前で伝わる） */
+.research-more-label { margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.research-import-effect { color: var(--muted); font-size: 13px; }
+.research-guide {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.research-guide dt { display: inline; font-weight: 700; }
+.research-guide dt::after { content: "："; }
+.research-guide dd { display: inline; margin: 0; color: var(--muted); }
+.research-empty-next { margin-top: 6px; font-size: 13px; }
 
 /* Learn: summary, my rules, thought input */
 .learn { padding: 16px; line-height: 1.6; }
 .learn p + p { margin-top: 8px; }
 .learn button { display: flex; width: 100%; margin-top: 16px; }
+.learn-heading { margin: 0 0 6px; font-size: 20px; font-weight: 800; }
+
+/* v27 学習タブの目的別: 選んだ目的の欄だけ出す。ここにない欄（今後の追加分）はどの目的でも出したままにする */
+#main[data-learn-view]:not([data-learn-view="import"]) > :is(#yhistory, .brain),
+#main[data-learn-view]:not([data-learn-view="style"]) > :is(#ywriter, .coach-style),
+#main[data-learn-view]:not([data-learn-view="rules"]) > .my-rules,
+#main[data-learn-view]:not([data-learn-view="analysis"]) > .learn,
+#main[data-learn-view]:not([data-learn-view="manage"]) > :is(#vault, #ai-settings) { display: none; }
+.learn-nav { padding: 12px 16px 10px; }
+.learn-switch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--fill);
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.learn-switch::-webkit-scrollbar { display: none; }
+.learn-switch button {
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.learn-switch button[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / 16%); }
+.learn-switch button:focus-visible { outline-offset: -2px; }
+.learn-view-note { margin-top: 8px; font-size: 13px; line-height: 1.5; }
+.learn-view-note p { color: var(--muted); }
+.learn-view-note p + p { margin-top: 2px; }
+.learn-view-note b { margin-inline-end: 6px; color: var(--text); }
+@media (max-width: 360px) {
+  .learn-switch button { padding-inline: 8px; font-size: 13px; }
+  .research-guide { padding-inline: 10px; }
+}
 
 .my-rules { padding: 16px; border-block: 1px solid var(--line); font-size: 14px; }
 .my-rules h2 { margin: 0 0 4px; font-size: 20px; font-weight: 800; }
@@ -975,16 +1139,15 @@ body.composer-open { overflow: hidden; }
 }
 #composer-research strong { color: var(--text); }
 #composer-research p { margin: 4px 0; }
-#composer-research .research-summary {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  color: var(--text);
-  font-size: inherit;
-}
-#composer-research .research-link { margin-bottom: 0; }
+#composer-research .research-summary { color: var(--text); font-size: 15px; }
 #composer-research .research-secondary { margin-top: 4px; }
+#composer-research .research-byline { margin-top: -8px; }
+#composer-research .research-link { font-size: 12px; }
+.composer-toolbar .composer-tool { height: auto; min-height: 48px; gap: 1px; padding-block: 3px; border-radius: 12px; }
+.composer-tool::after { font-size: 11px; line-height: 1.25; }
+#choose-images::after { content: "写真"; }
+#toggle-ai::after { content: "AI画像"; }
+#toggle-slot::after { content: "予約"; }
 
 .composer-local {
   flex: none;
@@ -1243,7 +1406,8 @@ button:not(:disabled, .composer-publish, .image-remove, .image-preview, .my-rule
 }
 @media (forced-colors: active) {
   .category-filter button[aria-pressed="true"]::after { background: Highlight; forced-color-adjust: none; }
-  .slots input:checked + span, .research-filters button[aria-pressed="true"], .brain-filters button[aria-pressed="true"] {
+  .slots input:checked + span, .research-filters button[aria-pressed="true"], .brain-filters button[aria-pressed="true"],
+  .learn-switch button[aria-pressed="true"] {
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
@@ -1253,3 +1417,6 @@ button:not(:disabled, .composer-publish, .image-remove, .image-preview, .my-rule
   .brain-switch input:checked + span { background: Highlight; forced-color-adjust: none; }
   .publish, .reveal button, .composer-publish span, .reply-count, #image-badge { border: 1px solid ButtonText; }
 }
+/* 折りたたみの見出しとリサーチの絞り込みボタンを、指で押しやすい高さ（44px以上）にする */
+.research-guide-toggle > summary { display: flex; align-items: center; min-height: 44px; }
+.research-filters button { min-height: 44px; }
